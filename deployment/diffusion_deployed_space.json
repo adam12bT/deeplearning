@@ -1,8 +1,10 @@
 {
   "repo": "adamnouassida5/deeplearning",
-  "revision": "47466b410776ffe64bc2a974f5fb5340439006a9",
-  "version": "diffusion-controls-v1",
-  "checkpoint_sha256": "9efdf1b07e3a8b2e1bf5bf7f2bb539cec1b1c04bf2e72a754039305c5c1d49f5",
+  "revision": "206f5e61c2ac08570fae6214b5744eaa87e8f8af",
+  "previous_revision": "47466b410776ffe64bc2a974f5fb5340439006a9",
+  "version": "landscape-diffusion-general-v1",
+  "checkpoint_sha256": "772e99a15671cf37dfeabf7e7012f42d3d638f453e8e1205fc63543c6ea1a5c5",
   "status": "running",
-  "identity_verified": true
+  "identity_verified": true,
+  "hosted_inference_verified": true
 }

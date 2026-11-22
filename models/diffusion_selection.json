@@ -1,0 +1,40 @@
+{
+  "selected_version": "landscape-diffusion-general-v1",
+  "selected_checkpoint": "checkpoints/landscape_diffusion_v1/best.pt",
+  "selected_sha256": "772e99a15671cf37dfeabf7e7012f42d3d638f453e8e1205fc63543c6ea1a5c5",
+  "epoch": 29,
+  "inventory_files": 65,
+  "screening_images": 126,
+  "finalist_images": 208,
+  "finalist_count": 4,
+  "review_type": "Unblinded assistant qualitative review of all 13 comparison sheets; no independent human ratings or calibrated detector scores",
+  "selection_priority": "Overall supported-scene completeness, coherent shapes, snowy-scene retention, then held-out transfer. No cross-objective loss ranking.",
+  "reasons": [
+    "Original diffusion retains clearer mountains in held-out snowy mountain examples than epoch-10 fine-tune.",
+    "Original diffusion settlement control has no spurious campfire in the four selected samples; fine-tune adds fire in one.",
+    "Both diffusion checkpoints produce coherent familiar rivers, lakes, volcanoes and day igloos; differences are often small.",
+    "Transformer finalists show stronger snow-volcano composition but introduce wrong ground, water or objects in other snow requests."
+  ],
+  "limitations": [
+    "Four samples per prompt do not establish a population success rate or universally best model.",
+    "Original diffusion fails snow river, snow campsite and sand igloo in this comparison.",
+    "Fine-tune shows one recognizable snow campsite; Transformer composition and consistency show snow volcanoes. These remain preserved alternatives."
+  ],
+  "evidence_report_sha256": "1ce4f3f53991d62a4293389b66918ebf0b9d713113c8cdad32ec44d99e6dcfef",
+  "evidence_gallery": "runs\\deployment_selection_v2\\index.html",
+  "scene_notes": {
+    "1": "All mostly coherent rivers; consistency omits a river in one sample.",
+    "2": "All recognizable; tree silhouettes vary.",
+    "3": "Diffusion trees generally more coherent; AR composition uses palm variants, some malformed.",
+    "4": "Diffusion and composition include volcano+campsite; consistency adds an unwanted river in one.",
+    "5": "Original diffusion and AR show settlements; current diffusion adds unwanted fire in one.",
+    "6": "Diffusion coherent lakes/trees; AR palm-like tree shapes more irregular.",
+    "7": "Both diffusion models coherent day snow/igloo/frozen lake; AR adds extra trees or weak ice outlines.",
+    "8": "All struggle with night crowding and faint igloo details; no clean winner.",
+    "9": "Original diffusion visibly retains mountains and domes; fine-tune flattens some mountains; AR substitutes rocky/sandy terrain or wrong objects.",
+    "10": "No model reliably gives snow plus river without unwanted objects or replacement lakes.",
+    "11": "Fine-tune has one recognizable campsite; others omit campsite.",
+    "12": "None clearly satisfies sand plus igloo. Fine-tune mostly changes ground to snow.",
+    "13": "Both Transformers stronger at snow plus volcano; both diffusion omit volcano in this fixed set."
+  }
+}

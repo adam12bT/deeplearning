@@ -1,9 +1,9 @@
 {
-  "version": "diffusion-controls-v1",
-  "epoch": 10,
-  "source_checkpoint_sha256": "9efdf1b07e3a8b2e1bf5bf7f2bb539cec1b1c04bf2e72a754039305c5c1d49f5",
-  "artifact_sha256": "a0a4a85a031101cec4e352e9380f5cdc7645fa2002ca289c785b05307ca10054",
+  "version": "landscape-diffusion-general-v1",
+  "epoch": 29,
+  "source_checkpoint_sha256": "772e99a15671cf37dfeabf7e7012f42d3d638f453e8e1205fc63543c6ea1a5c5",
+  "artifact_sha256": "88ff5f9c52b8a58e4a4aca5b894f78f016b0cf049005009049d08507f6df3d6a",
   "sampling_steps": 100,
   "guidance": 2.0,
-  "source": "checkpoints\\diffusion_independent_controls\\best.pt"
+  "source": "checkpoints\\landscape_diffusion_v1\\best.pt"
 }

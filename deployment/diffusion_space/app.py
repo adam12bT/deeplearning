@@ -13,6 +13,7 @@ from transformer.landscape_diffusion import LandscapeDiffusion
 ROOT = Path(__file__).resolve().parent
 torch.set_num_threads(2)
 bundle = torch.load(ROOT / 'model.pt', map_location='cpu', weights_only=True)
+version = bundle.get('release_version', 'diffusion-controls-v1')
 model = LandscapeDiffusion(**bundle['config']).eval()
 model.load_state_dict(bundle['model_state'], strict=True)
 fields = bundle['conditions_metadata']['condition_fields']
@@ -39,7 +40,7 @@ def generate(sky, landform, ground, water, objects, seed, keep_seed):
             result = model.sample(conditions, seed=int(seed), sampling_steps=100, guidance=2.)
         pixels = ((result[0].float().permute(1, 2, 0).cpu().numpy() + 1) * 127.5).clip(0, 255).round().astype('uint8')
         image = Image.fromarray(pixels)
-        info = dict(model_version='diffusion-controls-v1', epoch=bundle['epoch'],
+        info = dict(model_version=version, epoch=bundle['epoch'],
                     checkpoint_sha256=bundle['source_checkpoint_sha256'],
                     features=values, seed=int(seed), steps=100, guidance=2.,
                     seconds=round(time.perf_counter() - began, 2))
@@ -64,7 +65,7 @@ with gr.Blocks(title='Pixel Landscape Diffusion') as demo:
 demo.queue(max_size=10, default_concurrency_limit=1)
 
 def model_info():
-    return dict(model_version='diffusion-controls-v1', epoch=bundle['epoch'],
+    return dict(model_version=version, epoch=bundle['epoch'],
                 checkpoint_sha256=bundle['source_checkpoint_sha256'], resolution=[64, 64])
 
 # A quota-free endpoint lets deployment checks verify the loaded checkpoint.

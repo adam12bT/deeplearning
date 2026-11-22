@@ -5,7 +5,11 @@ The existing `deploy-model.yml` deploys the Transformer. The separate
 Neither workflow retrains models or automatically selects the newest epoch.
 `ci-diffusion.yml` also runs these tests on pushes and pull requests.
 
-Selected release: `diffusion-controls-v1`, best fine-tuning epoch 10.
+Selected release: `landscape-diffusion-general-v1`, original best epoch 29.
+This supersedes epoch-10 `diffusion-controls-v1` after the complete 65-file
+checkpoint audit, 126-image screening and a 208-output review of four finalists.
+Selection reasons and limitations: `models/diffusion_selection.json`.
+This is an unblinded qualitative choice for general use, not a universal ranking.
 Its source checkpoint and exported artifact fingerprints are recorded in
 `diffusion_space/release.json`. All five diffusion tests and local 100-step
 64×64 inference passed before the first deployment attempt.
@@ -14,8 +18,10 @@ The user approved replacing the existing `adamnouassida5/deeplearning` demo.
 Diffusion was uploaded at commit `cfe4ee52e7cece99ea09f4621d588521fb47fabf`.
 A Spaces SDK dependency conflict was fixed in commit
 `47466b410776ffe64bc2a974f5fb5340439006a9`; this build is RUNNING.
-The quota-free `/model_info` endpoint confirmed epoch 10 and the expected
-source checkpoint SHA-256 on the live Space.
+The quota-free `/model_info` endpoint confirmed epoch 10 for that previous
+release. The selected epoch-29 release was uploaded at commit
+`206f5e61c2ac08570fae6214b5744eaa87e8f8af`. The live health check verifies
+the identity against `diffusion_space/release.json`.
 The previous Transformer commit is `08698756d12b10187ea95445e237ccbabaa5ff63`
 for rollback. A separate new Space could not be created (HTTP 402).
 

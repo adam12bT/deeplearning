@@ -5,7 +5,7 @@ on:
       artifact_revision:
         description: Full Space commit SHA containing the approved model.pt
         required: true
-        default: '47466b410776ffe64bc2a974f5fb5340439006a9'
+        default: '206f5e61c2ac08570fae6214b5744eaa87e8f8af'
 permissions:
   contents: read
 concurrency:
