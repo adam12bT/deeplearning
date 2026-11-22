@@ -1,0 +1,9 @@
+{
+  "version": "diffusion-controls-v1",
+  "epoch": 10,
+  "source_checkpoint_sha256": "9efdf1b07e3a8b2e1bf5bf7f2bb539cec1b1c04bf2e72a754039305c5c1d49f5",
+  "artifact_sha256": "a0a4a85a031101cec4e352e9380f5cdc7645fa2002ca289c785b05307ca10054",
+  "sampling_steps": 100,
+  "guidance": 2.0,
+  "source": "checkpoints\\diffusion_independent_controls\\best.pt"
+}

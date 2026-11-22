@@ -5,11 +5,16 @@ __pycache__/
 dataset/
 dataset_build/
 dataset_clean_candidate/
+dataset_campsite_candidate/
+dataset_snow_candidate/
 checkpoints/
 runs/
 generated*/
 deployment/local_packages/
 deployment/hf_space/*.pt
+deployment/diffusion_space/*.pt
+deployment/diffusion_space/smoke.png
+deployment/diffusion_space/hosted_smoke.png
 .venv-mlops/
 .env
 .env.*
@@ -25,3 +30,5 @@ frontend/*.tsbuildinfo
 mlruns/
 mlartifacts/
 mlflow.db*
+/dataset_matched_candidate/
+/dataset_consistency_candidate/

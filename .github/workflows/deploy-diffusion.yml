@@ -1,0 +1,34 @@
+name: Deploy verified diffusion
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_revision:
+        description: Full Space commit SHA containing the approved model.pt
+        required: true
+        default: '47466b410776ffe64bc2a974f5fb5340439006a9'
+permissions:
+  contents: read
+concurrency:
+  group: diffusion-space
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install pytest numpy Pillow 'huggingface-hub>=0.33,<2' 'gradio-client>=1.13,<2'
+      - name: Test diffusion before deployment
+        run: python -m pytest tests/test_landscape_diffusion.py -q
+      - name: Deploy pinned inference weights and current code
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          ARTIFACT_REVISION: ${{ inputs.artifact_revision }}
+        run: python -m mlops.deploy_diffusion --revision "$ARTIFACT_REVISION"
+      - name: Verify loaded checkpoint without GPU generation
+        run: python -m mlops.healthcheck_diffusion
