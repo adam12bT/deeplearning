@@ -18,7 +18,7 @@
   "limitations": [
     "Four samples per prompt do not establish a population success rate or universally best model.",
     "Original diffusion fails snow river, snow campsite and sand igloo in this comparison.",
-    "Fine-tune shows one recognizable snow campsite; Transformer composition and consistency show snow volcanoes. These remain preserved alternatives."
+    "Fine-tune shows one recognizable snow campsite; Transformer composition and consistency show snow volcanoes. These were compared, then removed locally with user approval."
   ],
   "evidence_report_sha256": "1ce4f3f53991d62a4293389b66918ebf0b9d713113c8cdad32ec44d99e6dcfef",
   "evidence_gallery": "runs\\deployment_selection_v2\\index.html",
@@ -36,5 +36,6 @@
     "11": "Fine-tune has one recognizable campsite; others omit campsite.",
     "12": "None clearly satisfies sand plus igloo. Fine-tune mostly changes ground to snow.",
     "13": "Both Transformers stronger at snow plus volcano; both diffusion omit volcano in this fixed set."
-  }
+  },
+  "local_cleanup": "User-approved deletion of other local checkpoints, duplicate datasets and old runs; only selected model and exact active dataset retained. Previous deployed weights remain in Hugging Face history."
 }

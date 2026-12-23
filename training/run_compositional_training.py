@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--patience',type=int,default=6)
     parser.add_argument('--warmup-steps',type=int,default=200)
     parser.add_argument('--mlflow',action='store_true')
+    parser.add_argument('--feature-balanced',action='store_true')
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
     run=root/args.run_dir; run.mkdir(parents=True,exist_ok=True)
@@ -35,6 +36,7 @@ def main():
              '--lr',str(args.lr),'--patience',str(args.patience),'--warmup-steps',str(args.warmup_steps)]
     if args.init_from: command+=['--init-from',args.init_from]
     if args.mlflow: command+=['--mlflow']
+    if args.feature_balanced: command+=['--feature-balanced']
     if args.resume: command+=['--resume',str(model_dir/'last.pt')]
     def failure(stage,code):
         (run/'status.json').write_text(json.dumps({'status':'failed','stage':stage,'exit_code':code},indent=2))
@@ -50,6 +52,13 @@ def main():
     scenes=[('day','mountains','grass','river','trees'),
             ('sunset','volcano','rock','lake','none'),
             ('night','plains','grass','lake','settlement')]
+    # Add new concepts only for checkpoints whose training schema supports them.
+    names=json.loads((root/args.tokens_dir/'condition_names.json').read_text())['condition_names']
+    for scene in [('night','plains','grass','lake','campsite'),
+                  ('day','mountains','snow','frozen_lake','igloo_trees')]:
+        if all(value in names[field] for field,value in zip(
+                ('sky','landform','ground','water','objects'),scene)):
+            scenes.append(scene)
     with (run/'samples.log').open('w') as log:
         for values in scenes:
             command=[sys.executable,'-u','generate_compositional.py','--checkpoint',str(model_dir/'best.pt'),

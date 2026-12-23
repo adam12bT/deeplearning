@@ -45,9 +45,17 @@ def validate(root,write_report=True):
         combinations[combination]+=1
         for f in fields: feature_counts[e['split']][f][e[f]]+=1
         objects[e['objects']]+=1
-    expected=1
-    for values in names.values(): expected*=len(values)
-    assert len(combinations)==expected
+    if 'allowed_combinations' in schema:
+        allowed=schema['allowed_combinations']
+        assert all(set(row)==set(fields) and all(row[f] in names[f] for f in fields) for row in allowed)
+        expected_combos={tuple(row[f] for f in fields) for row in allowed}
+        assert len(expected_combos)==len(allowed), 'Duplicate allowed combination'
+        assert set(combinations)==expected_combos, 'Invalid or missing allowed combination'
+        expected=len(expected_combos)
+    else:
+        expected=1
+        for values in names.values(): expected*=len(values)
+        assert len(combinations)==expected
     assert set(combinations.values())=={schema['per_combination']}
     assert len(entries)==expected*schema['per_combination']
     actual={p.resolve() for split in ('train','val','test') for p in (root/split).rglob('*.png')}

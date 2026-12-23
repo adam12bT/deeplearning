@@ -1,0 +1,24 @@
+{
+  "passed": true,
+  "schema_version": 2,
+  "images": 40960,
+  "unique_pixel_hashes": 40960,
+  "combinations": 640,
+  "splits": {
+    "train": 28800,
+    "val": 4800,
+    "test": 7360
+  },
+  "heldout_images": {
+    "test": 2560
+  },
+  "objects": {
+    "none": 10240,
+    "trees": 10240,
+    "settlement": 9216,
+    "campsite": 9216,
+    "igloo": 1024,
+    "igloo_trees": 1024
+  },
+  "manifest_sha256": "54ac75d7b758fcbd152fea8f400d7a0148209bc4521aa20aaeabbbed623819d8"
+}

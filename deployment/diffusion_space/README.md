@@ -23,7 +23,7 @@ on every prompt. Familiar scenes generally work better than unseen
 combinations. Snow + volcano and snow + campfire remain unreliable; snow + river
 often fails. Enlarging the preview does not add resolution.
 
-The previous Transformer and epoch-10 fine-tuned diffusion checkpoints and
-Space history are preserved for rollback. The fine-tune occasionally generates
+Old local checkpoints were deleted in the user-approved disk cleanup. Previous
+deployed releases remain in Hugging Face commit history. The fine-tune occasionally generates
 snow campsites; Transformers sometimes generate snow volcanoes better, but
-these special cases do not make them consistently stronger across all scenes.
+these special cases did not make them consistently stronger across all scenes.

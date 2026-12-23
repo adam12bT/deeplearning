@@ -40,7 +40,7 @@ def ridge(r,base,amplitude,step=8):
     return [(x,base+r.randint(-amplitude,amplitude)) for x in range(-4,73,step)]
 
 
-def render_scene(labels,seed,*,clean_edges=False):
+def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_style=None,geometry_ground=None):
     r=random.Random(seed)
     sky,land,ground,water,objects=(labels[k] for k in FIELDS)
     for field,value in labels.items():
@@ -53,7 +53,7 @@ def render_scene(labels,seed,*,clean_edges=False):
         'sunset':((100,68,124),(248,164,103)),
     }
     top,bottom=palettes[sky]
-    horizon=r.randint(31,38)
+    horizon=r.randint(24,26) if foreground_space else r.randint(31,38)
     image=Image.new('RGB',(64,64),bottom)
     draw=ImageDraw.Draw(image)
     # Quantized bands, without the former high-contrast checkerboard pattern.
@@ -92,8 +92,11 @@ def render_scene(labels,seed,*,clean_edges=False):
     base=light(ground_colors[ground],sky)
     far=mix(light((110,128,129),sky),bottom,.30)
     draw.polygon(ridge(r,horizon,3)+[(68,64),(-4,64)],fill=far)
-    draw.polygon(ridge(r,horizon+5,3)+[(68,64),(-4,64)],fill=base)
-    draw.polygon(ridge(r,horizon+17,3,12)+[(68,64),(-4,64)],fill=mix(base,(40,55,48),.13))
+    ground_mask=Image.new('L',(64,64)); gd=ImageDraw.Draw(ground_mask)
+    middle=ridge(r,horizon+5,3)+[(68,64),(-4,64)]
+    draw.polygon(middle,fill=base);gd.polygon(middle,fill=255)
+    foreground=ridge(r,horizon+17,3,12)+[(68,64),(-4,64)]
+    draw.polygon(foreground,fill=mix(base,(40,55,48),.13));gd.polygon(foreground,fill=255)
     if land=='mountains':
         for layer in range(2):
             color=light((87+layer*20,103+layer*13,112+layer*6),sky)
@@ -101,14 +104,17 @@ def render_scene(labels,seed,*,clean_edges=False):
                 peakx=x+r.randint(7,16); peaky=r.randint(12,25)+layer*6
                 width=r.randint(16,26); foot=horizon+8+layer*3
                 draw.polygon([(peakx-width,foot),(peakx,peaky),(peakx+width,foot)],fill=color)
+                gd.polygon([(peakx-width,foot),(peakx,peaky),(peakx+width,foot)],fill=0)
                 draw.polygon([(peakx,peaky),(peakx+width,foot),(peakx+3,foot)],fill=mix(color,(28,39,58),.25))
-                if ground=='rock' or r.random()<.45:
+                gd.polygon([(peakx,peaky),(peakx+width,foot),(peakx+3,foot)],fill=0)
+                if (geometry_ground or ground)=='rock' or r.random()<.45:
                     cap=light((210,216,210),sky)
                     if clean_edges:
-                        draw.polygon([(peakx-4,peaky+5),(peakx,peaky),(peakx+4,peaky+5),
-                                      (peakx+1,peaky+4),(peakx,peaky+5),(peakx-1,peaky+4)],fill=cap)
+                        cap_points=[(peakx-4,peaky+5),(peakx,peaky),(peakx+4,peaky+5),
+                                    (peakx+1,peaky+4),(peakx,peaky+5),(peakx-1,peaky+4)]
                     else:
-                        draw.polygon([(peakx-4,peaky+6),(peakx,peaky),(peakx+5,peaky+7),(peakx+1,peaky+5)],fill=cap)
+                        cap_points=[(peakx-4,peaky+6),(peakx,peaky),(peakx+5,peaky+7),(peakx+1,peaky+5)]
+                    draw.polygon(cap_points,fill=cap);gd.polygon(cap_points,fill=0)
     elif land=='volcano':
         peakx=r.randint(16,48); peaky=r.randint(18,27)
         foot=horizon+r.randint(5,10); half=r.randint(14,23)
@@ -116,7 +122,9 @@ def render_scene(labels,seed,*,clean_edges=False):
             peakx=max(half+1,min(peakx,62-half))
         color=light((81,78,79),sky)
         draw.polygon([(peakx-half,foot),(peakx-4,peaky+2),(peakx+3,peaky),(peakx+half,foot)],fill=color)
+        gd.polygon([(peakx-half,foot),(peakx-4,peaky+2),(peakx+3,peaky),(peakx+half,foot)],fill=0)
         draw.polygon([(peakx,peaky+2),(peakx+half,foot),(peakx+4,foot)],fill=mix(color,(35,34,49),.30))
+        gd.polygon([(peakx,peaky+2),(peakx+half,foot),(peakx+4,foot)],fill=0)
         draw.line((peakx-3,peaky+2,peakx+3,peaky+1),fill=(255,181,67),width=2)
         points=[(peakx,peaky+2),(peakx+r.randint(-3,3),peaky+7),
                 (peakx+r.randint(-6,6),foot-1)]
@@ -138,11 +146,16 @@ def render_scene(labels,seed,*,clean_edges=False):
     if water=='river':
         start=r.randint(18,46); bend=r.randint(-15,15)
         bend_amplitude=r.choice([3,4]); foreground_width=r.randint(9,13)
+        frequency=1.3
+        if river_style is not None:
+            start=river_style['start'];bend=river_style['bend']
+            bend_amplitude=river_style['amplitude'];foreground_width=river_style['width']
+            frequency=river_style['frequency']
         centers=[]; left=[]; right=[]
         begin=horizon+7
         for y in range(begin,64):
             t=(y-begin)/max(1,63-begin)
-            x=start+bend*t+math.sin(t*math.pi*1.3)*bend_amplitude
+            x=start+bend*t+math.sin(t*math.pi*frequency)*bend_amplitude
             width=1+t*foreground_width
             centers.append((x,y)); left.append((round(x-width),y)); right.append((round(x+width),y))
         polygon=left+right[::-1]
@@ -156,7 +169,7 @@ def render_scene(labels,seed,*,clean_edges=False):
         inner=(box[0]+1,box[1]+1,box[2]-1,box[3]-1)
         draw.ellipse(inner,fill=wc); wd.ellipse(inner,fill=255)
     elif water=='ocean':
-        coast=ridge(r,max(horizon+15,52) if clean_edges else max(horizon+9,46),2,8)
+        coast=ridge(r,58 if foreground_space else max(horizon+15,52) if clean_edges else max(horizon+9,46),2,8)
         polygon=coast+[(68,64),(-4,64)]
         draw.polygon(polygon,fill=wc); wd.polygon(polygon,fill=255)
         draw.line(coast,fill=edge,width=1)
@@ -206,6 +219,8 @@ def render_scene(labels,seed,*,clean_edges=False):
                 draw.point((x-1,y-h+2),fill=(246,196,98) if sky=='night' else (77,122,139))
     image.info['visible_objects']=len(placed)
     image.info['water_pixels']=sum(bool(p) for p in water_mask.tobytes())
+    image.info['ground_mask']=ground_mask
+    image.info['water_mask']=water_mask
     return image
 
 

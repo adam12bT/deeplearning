@@ -1,7 +1,7 @@
 # Diffusion deployment
 
-The existing `deploy-model.yml` deploys the Transformer. The separate
 `deploy-diffusion.yml` runs diffusion tests and deploys verified diffusion weights.
+The obsolete Transformer deployment workflow was removed during cleanup.
 Neither workflow retrains models or automatically selects the newest epoch.
 `ci-diffusion.yml` also runs these tests on pushes and pull requests.
 
@@ -37,6 +37,9 @@ before uploading the release with current inference code. Do not commit model
 weights, `.env`, or tokens to GitHub.
 
 Deployment is manually triggered from GitHub Actions; tests run automatically.
-The original Transformer checkpoints and registry are preserved. Its previous
+Old local checkpoints and backups were removed in the user-approved cleanup;
+the selected training checkpoint and its inference export remain. Previous
+deployed releases remain in Hugging Face commit history. The legacy registry
+is retained as metadata only. Its previous
 React/backend integration is not migrated by replacing this Gradio demo:
 the API input signature and checkpoint identity have changed.

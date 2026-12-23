@@ -1,11 +1,10 @@
 """Full-data landscape diffusion baseline; original split and held-outs preserved."""
 import copy
+import argparse
 import hashlib
 import json
 import math
 from pathlib import Path
-import subprocess
-import sys
 import time
 import numpy as np
 from PIL import Image,ImageDraw
@@ -18,17 +17,22 @@ class Landscapes(Dataset):
     def __init__(self,split,limit=None):
         root=Path('dataset_consistency_candidate');schema=json.loads((root/'schema.json').read_text())
         self.names=schema['condition_names'];self.fields=schema['condition_fields']
-        # Exactly the current Transformer's training/validation file membership.
-        tokens=torch.load(Path('checkpoints/tokens_consistency_candidate')/f'{split}_tokens.pt',map_location='cpu',weights_only=True)
+        # Exact original file order, retained without Transformer token caches.
+        index=json.loads((root/'split_index.json').read_text())
+        if hashlib.sha256((root/'manifest.json').read_bytes()).hexdigest()!=index['manifest_sha256']:
+            raise ValueError('Dataset manifest differs from the preserved training splits')
         manifest={e['filename']:e for e in json.loads((root/'manifest.json').read_text())}
-        indices=list(range(len(tokens['filenames'])))
+        filenames=index['splits'][split]
+        split_rows=[manifest[name] for name in filenames]
+        split_labels=torch.tensor([[self.names[f].index(e[f]) for f in self.fields] for e in split_rows])
+        indices=list(range(len(filenames)))
         if limit:
             indices=[]
             for obj in range(len(self.names['objects'])):
-                pool=(tokens['conditions'][:,4]==obj).nonzero().flatten().tolist()
+                pool=(split_labels[:,4]==obj).nonzero().flatten().tolist()
                 count=min(len(pool),limit//6+(obj<limit%6))
                 indices.extend(pool[j*len(pool)//count] for j in range(count))
-        self.rows=[manifest[tokens['filenames'][i]] for i in indices]
+        self.rows=[split_rows[i] for i in indices]
         assert all(e['split']==split for e in self.rows)
         assert not any(e['ground']=='snow' and e['water']=='river' for e in self.rows)
         assert not any(e['ground']=='snow' and e['objects']=='campsite' for e in self.rows)
@@ -54,8 +58,12 @@ def save_preview(model,names,fields,path,device):
 
 
 def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--run-dir',type=Path,default=Path('runs/landscape_diffusion_new'))
+    parser.add_argument('--checkpoint-dir',type=Path,default=Path('checkpoints/landscape_diffusion_new'))
+    args=parser.parse_args()
     torch.set_num_threads(4);torch.manual_seed(754001)
-    run=Path('runs/landscape_diffusion_v1');run.mkdir(exist_ok=False);out=Path('checkpoints/landscape_diffusion_v1');out.mkdir(exist_ok=False)
+    run=args.run_dir;run.mkdir(parents=True,exist_ok=False);out=args.checkpoint_dir;out.mkdir(parents=True,exist_ok=False)
     def state(**kw):(run/'status.json').write_text(json.dumps(kw,indent=2))
     state(status='loading_original_rgb')
     train=Landscapes('train');val=Landscapes('val',512)
@@ -72,7 +80,6 @@ def main():
     scaler=torch.amp.GradScaler('cuda',enabled=device.type=='cuda')
     protocol=dict(model='Whole-image conditional pixel-space U-Net diffusion',objective='cosine v-prediction MSE',seed=754001,config=config,train_images=len(train),validation_images=len(val),batch_size=16,max_epochs=epochs,min_epochs=15,patience=patience,lr=lr,condition_dropout=.1,ema_decay=.999,
         manifest_sha256=hashlib.sha256(Path('dataset_consistency_candidate/manifest.json').read_bytes()).hexdigest(),
-        comparison_transformer='checkpoints/model_condition_consistency/best.pt',
         object_training_counts=counts.tolist(),sampling='Equal expected mass for each of six object labels, with replacement',
         note='From scratch, full RGB images, no tokenizer or insertion stage. Exact current Transformer training membership; fixed object-balanced 512-image familiar validation subset. Snow+river and snow+campsite excluded. Fixed noise/timesteps for validation. Early stopping/checkpoint selection use familiar denoising loss; held-out outputs only generated after training. Training budgets and objectives differ, so losses are not directly comparable. No guarantee diffusion wins.')
     (run/'protocol.json').write_text(json.dumps(protocol,indent=2))
@@ -116,9 +123,10 @@ def main():
         state(status='training',completed_epoch=epoch,epoch=epoch,max_epochs=epochs,best_epoch=bestepoch,best_val_loss=best)
         if (run/'STOP_AFTER_EPOCH').exists():state(status='stopped',completed_epoch=epoch,best_epoch=bestepoch);return
         if epoch>=15 and stale>=patience:print('Early stopping: validation plateau.',flush=True);break
-    state(status='generating_final_comparison',completed_epoch=epoch,best_epoch=bestepoch)
-    with (run/'comparison.log').open('w') as log:subprocess.run([sys.executable,'-u','-m','evaluation.compare_landscape_diffusion'],stdout=log,stderr=subprocess.STDOUT,check=True)
-    state(status='completed',completed_epoch=epoch,best_epoch=bestepoch,gallery=str(run/'comparison'/'index.html'))
+    selected=torch.load(out/'best.pt',map_location=device,weights_only=True)
+    ema.load_state_dict(selected['model_state'])
+    save_preview(ema,train.names,train.fields,run/'best_preview.png',device)
+    state(status='completed',completed_epoch=epoch,best_epoch=bestepoch,preview=str(run/'best_preview.png'))
 
 
 if __name__=='__main__':main()

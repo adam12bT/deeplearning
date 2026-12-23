@@ -1,19 +1,10 @@
 stages:
-  audit_original:
-    cmd: python mlops/data_audit.py --root dataset --out reports/datasets/original.json
+  audit_active:
+    cmd: python mlops/data_audit.py --root dataset_consistency_candidate --out reports/datasets/active.json
     deps:
-      - dataset
+      - dataset_consistency_candidate
       - datasets/validate_compositional.py
       - mlops/data_audit.py
     metrics:
-      - reports/datasets/original.json:
-          cache: false
-  audit_clean_candidate:
-    cmd: python mlops/data_audit.py --root dataset_clean_candidate --out reports/datasets/clean_candidate.json
-    deps:
-      - dataset_clean_candidate
-      - datasets/validate_compositional.py
-      - mlops/data_audit.py
-    metrics:
-      - reports/datasets/clean_candidate.json:
+      - reports/datasets/active.json:
           cache: false

@@ -17,6 +17,7 @@ class CompositionalConfig:
     n_head: int = 4
     n_embd: int = 256
     dropout: float = .1
+    layer_conditioning: bool = False
 
     def __post_init__(self):
         self.condition_sizes=tuple(self.condition_sizes)
@@ -42,6 +43,15 @@ class CompositionalTransformer(nn.Module):
         self.lm_head=nn.Linear(cfg.n_embd,cfg.vocab_size,bias=False)
         nn.init.trunc_normal_(self.pos_emb,std=.02)
         self.apply(self._init)
+        if cfg.layer_conditioning:
+            # Each block receives every named control directly. Zero start
+            # preserves the parent model exactly before fine-tuning.
+            self.condition_projections = nn.ModuleList([
+                nn.Linear(self.prefix_size*cfg.n_embd, cfg.n_embd, bias=False)
+                for _ in self.blocks
+            ])
+            for projection in self.condition_projections:
+                nn.init.zeros_(projection.weight)
 
     @staticmethod
     def _init(module):
@@ -57,7 +67,10 @@ class CompositionalTransformer(nn.Module):
         prefix=torch.stack([embedding(conditions[:,i]) for i,embedding in enumerate(self.condition_emb)],dim=1)
         x=torch.cat([prefix,self.token_emb(previous_tokens)],dim=1)
         x=self.drop(x+self.pos_emb[:,:x.shape[1]])
-        for block in self.blocks: x=block(x)
+        for i,block in enumerate(self.blocks):
+            if self.cfg.layer_conditioning:
+                x=x+self.condition_projections[i](prefix.flatten(1)).unsqueeze(1)
+            x=block(x)
         return self.ln_f(x)
 
     def forward(self,image_tokens,conditions,compute_loss=True):

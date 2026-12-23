@@ -7,9 +7,12 @@ import math
 from pathlib import Path
 import sys
 import time
+import subprocess
 
 import torch
 from torch.utils.data import DataLoader,TensorDataset
+from torch.utils.data import WeightedRandomSampler
+import torch.nn.functional as F
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from transformer.compositional import CompositionalConfig,CompositionalTransformer
@@ -64,16 +67,34 @@ def load_data(directory):
     return datasets,meta,identity,vocab,block_size
 
 
-def run_epoch(model,loader,device,optimizer=None,scaler=None,scheduler=None):
+def run_epoch(model,loader,device,optimizer=None,scaler=None,scheduler=None,macro=False,consistency_weight=0.):
     training=optimizer is not None
     model.train(training)
     total=torch.zeros((),device=device); count=0
+    rank_total=torch.zeros((),device=device);rank_correct=torch.zeros((),device=device)
+    group_sums=torch.zeros(6,device=device);group_counts=torch.zeros(6,device=device)
     with torch.set_grad_enabled(training):
-        for index,(tokens,conditions) in enumerate(loader,1):
+        for index,batch in enumerate(loader,1):
+            tokens,conditions=batch[:2]
             tokens=tokens.to(device,non_blocking=True); conditions=conditions.to(device,non_blocking=True)
             if training: optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device.type,dtype=torch.float16,enabled=device.type=='cuda'):
-                _,loss=model(tokens,conditions)
+                logits,loss=model(tokens,conditions)
+                if len(batch)>2:
+                    weights=batch[2].to(device)
+                    per_sample=(F.cross_entropy(logits.float().transpose(1,2),tokens,reduction='none')*weights).sum(1)/weights.sum(1)
+                    loss=per_sample.mean()
+                    if macro:
+                        groups=batch[3].to(device)
+                        group_sums.index_add_(0,groups,per_sample.detach())
+                        group_counts.index_add_(0,groups,torch.ones_like(per_sample))
+                if training and consistency_weight:
+                    from training.condition_consistency import ranking_loss
+                    wrong_logits,_=model(tokens,batch[5].to(device),compute_loss=False)
+                    auxiliary,accuracy=ranking_loss(logits,wrong_logits,tokens,batch[4].to(device))
+                    loss=loss+consistency_weight*auxiliary
+                    rank_total+=auxiliary.detach()*len(tokens)
+                    rank_correct+=accuracy.detach()*len(tokens)
             if training:
                 old_scale=scaler.get_scale()
                 scaler.scale(loss).backward(); scaler.unscale_(optimizer)
@@ -83,7 +104,9 @@ def run_epoch(model,loader,device,optimizer=None,scaler=None,scheduler=None):
             total+=loss.detach()*len(tokens); count+=len(tokens)
             if index%100==0:
                 print(f'  {"train" if training else "val"} {index}/{len(loader)} | loss {(total/count).item():.4f}',flush=True)
-    result=(total/count).item()
+                if training and consistency_weight:
+                    print(f'    object ranking loss {(rank_total/count).item():.4f} | teacher-forced preference {(rank_correct/count).item():.1%}',flush=True)
+    result=((group_sums/group_counts.clamp_min(1))[group_counts>0].mean() if macro else total/count).item()
     if not math.isfinite(result): raise RuntimeError('Non-finite loss')
     return result
 
@@ -105,9 +128,17 @@ def main():
     parser.add_argument('--resume')
     parser.add_argument('--init-from',help='Warm-start compatible weights on a new dataset with a fresh optimizer')
     parser.add_argument('--mlflow',action='store_true',help='Track this run in the local MLflow dashboard or MLFLOW_TRACKING_URI')
+    parser.add_argument('--feature-balanced',action='store_true',help='Snow-object pilot: balanced training draws, prop-region loss and macro validation')
+    parser.add_argument('--sampling-profile',choices=['current','equal'],default='current')
+    parser.add_argument('--preview-every',type=int,default=0)
+    parser.add_argument('--condition-consistency-weight',type=float,default=0.)
     args=parser.parse_args()
     if min(args.epochs,args.batch_size)<1: parser.error('Epochs and batch size must be positive')
     if args.resume and args.init_from: parser.error('Choose resume or init-from, not both')
+    if args.sampling_profile!='current' and not args.feature_balanced: parser.error('Sampling profiles require --feature-balanced')
+    if args.preview_every<0: parser.error('Preview interval must be nonnegative')
+    if not math.isfinite(args.condition_consistency_weight) or args.condition_consistency_weight<0:parser.error('Invalid consistency weight')
+    if args.condition_consistency_weight and not args.feature_balanced:parser.error('Consistency requires feature-balanced batches')
     torch.set_num_threads(4); torch.manual_seed(args.seed)
     device=torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     out=Path(args.out_dir); run=Path(args.run_dir)
@@ -134,7 +165,25 @@ def main():
         if cfg.vocab_size!=vocab or cfg.block_size!=block_size:
             raise ValueError('Warm-start visual vocabulary or grid mismatch')
     generator=torch.Generator().manual_seed(args.seed)
-    train_loader=DataLoader(datasets['train'],batch_size=args.batch_size,shuffle=True,num_workers=0,
+    sampler=None
+    if args.feature_balanced:
+        from training.feature_balance import prepare,MASSES
+        masses=list(MASSES) if args.sampling_profile=='current' else [1/6]*6
+        datasets,weights,counts=prepare(Path(args.tokens_dir),datasets,masses)
+        sampler=WeightedRandomSampler(weights,len(weights),replacement=True,generator=generator)
+        (run/'feature_balance.json').write_text(json.dumps(dict(training_counts=counts,
+            target_masses=masses,prop_region_weight=4,
+            validation_metric='Mean of six stratum losses, with 4x prop-region weighting; not comparable to ordinary validation CE'),indent=2))
+    if resume and resume.get('feature_balanced',False)!=args.feature_balanced:
+        raise ValueError('Keep feature-balanced mode unchanged when resuming')
+    if resume and resume.get('sampling_profile','current')!=args.sampling_profile:
+        raise ValueError('Keep sampling profile unchanged when resuming')
+    if resume and resume.get('condition_consistency_weight',0.)!=args.condition_consistency_weight:
+        raise ValueError('Keep consistency objective unchanged when resuming')
+    if args.condition_consistency_weight:
+        from training.condition_consistency import prepare as prepare_consistency
+        datasets=prepare_consistency(Path(args.tokens_dir),datasets)
+    train_loader=DataLoader(datasets['train'],batch_size=args.batch_size,shuffle=sampler is None,sampler=sampler,num_workers=0,
                             pin_memory=device.type=='cuda',generator=generator)
     val_loader=DataLoader(datasets['val'],batch_size=args.batch_size,num_workers=0,pin_memory=device.type=='cuda')
     model=CompositionalTransformer(cfg).to(device)
@@ -164,6 +213,7 @@ def main():
     parameters=sum(p.numel() for p in model.parameters())
     print(f'Device {device}; parameters={parameters:,}; train={len(datasets["train"])}, val={len(datasets["val"])}',flush=True)
     print(f'Five separate condition prefix tokens; image tokens={block_size}; batches/epoch={len(train_loader)}',flush=True)
+    print(f'Direct condition injection at every block: {cfg.layer_conditioning}',flush=True)
     print(f'Max epochs={args.epochs}; patience={args.patience}; tokenizer={identity["checkpoint"]}',flush=True)
     def make_checkpoint(number,training,validation):
         return {'model_type':'compositional_v2','epoch':number,'config':asdict(cfg),
@@ -176,20 +226,30 @@ def main():
                     'cuda_rng_state':torch.cuda.get_rng_state_all() if device.type=='cuda' else [],
                     'seed':(resume or {}).get('seed') if resume else args.seed,
                     'fine_tuned_from':args.init_from or (resume or {}).get('fine_tuned_from')}
+    def checkpoint_with_mode(number,training,validation):
+        checkpoint=make_checkpoint(number,training,validation)
+        checkpoint['feature_balanced']=args.feature_balanced
+        checkpoint['sampling_profile']=args.sampling_profile
+        checkpoint['condition_consistency_weight']=args.condition_consistency_weight
+        return checkpoint
     tracking_params={'parameters':parameters,'dataset_manifest_sha256':identity['manifest_sha256'],
+                     'objective':'prop_weighted_macro' if args.feature_balanced else 'token_cross_entropy',
                      'tokenizer_sha256':identity['checkpoint_sha256'],
                      'batch_size':args.batch_size,'optimizer_initial_lr':scheduler.base_lrs[0],
                      'seed':(resume or {}).get('seed') if resume else args.seed,
                      'dropout':cfg.dropout,
+                     'layer_conditioning':cfg.layer_conditioning,
+                     'sampling_profile':args.sampling_profile,
+                     'condition_consistency_weight':args.condition_consistency_weight,
                      **{k:getattr(cfg,k) for k in ('n_layer','n_head','n_embd','block_size','vocab_size')}}
     with training_tracking(args.mlflow,run,tracking_params,{'recording_mode':'live_training',
                            'latest_requested_epochs':args.epochs,'device':str(device)}) as tracking:
         for previous in history:tracking.epoch(previous)
         if initial:
             status('evaluating_baseline',parameters=parameters)
-            best=run_epoch(model,val_loader,device)
+            best=run_epoch(model,val_loader,device,macro=args.feature_balanced)
             tracking.metrics({'baseline_val_loss':best},step=0)
-            torch.save(make_checkpoint(0,None,best),out/'best.tmp'); (out/'best.tmp').replace(out/'best.pt')
+            torch.save(checkpoint_with_mode(0,None,best),out/'best.tmp'); (out/'best.tmp').replace(out/'best.pt')
             (run/'baseline.json').write_text(json.dumps({'checkpoint':args.init_from,
                 'checkpoint_sha256':digest(args.init_from),'val_loss_on_candidate':best,
                 'tokenizer':identity},indent=2))
@@ -198,15 +258,15 @@ def main():
         stopped=False
         for number in range(start,args.epochs+1):
             began=time.perf_counter(); status('running',epoch=number,parameters=parameters)
-            training=run_epoch(model,train_loader,device,optimizer,scaler,scheduler)
-            validation=run_epoch(model,val_loader,device)
+            training=run_epoch(model,train_loader,device,optimizer,scaler,scheduler,consistency_weight=args.condition_consistency_weight)
+            validation=run_epoch(model,val_loader,device,macro=args.feature_balanced)
             improved=validation<best
             if improved: best=validation; patience=0
             else: patience+=1
             duration=time.perf_counter()-began
             record={'epoch':number,'train_loss':training,'val_loss':validation,'seconds':duration,'lr':scheduler.get_last_lr()[0]}
             history.append(record)
-            checkpoint=make_checkpoint(number,training,validation)
+            checkpoint=checkpoint_with_mode(number,training,validation)
             # Save weights before tracking: a tracking failure cannot corrupt checkpoints.
             torch.save(checkpoint,out/'last.tmp'); (out/'last.tmp').replace(out/'last.pt')
             if improved:
@@ -217,6 +277,12 @@ def main():
             print(f'Epoch {number}/{args.epochs} | train {training:.4f} | val {validation:.4f} | '
                   f'{duration:.1f}s | {"new best" if improved else "no improvement"}',flush=True)
             status('running',epoch=number,completed_epoch=number,best_val_loss=best,parameters=parameters)
+            if args.preview_every and number%args.preview_every==0:
+                preview=run/f'epoch_{number:03d}_samples'
+                with (run/f'epoch_{number:03d}_samples.log').open('w') as log:
+                    subprocess.run([sys.executable,'-u','-m','evaluation.sample_campfire_composition',
+                        '--checkpoint',str(out/'last.pt'),'--out-dir',str(preview)],
+                        stdout=log,stderr=subprocess.STDOUT,check=True)
             if (run/'STOP_AFTER_EPOCH').exists():
                 (run/'STOP_AFTER_EPOCH').unlink(); stopped=True
                 print('Stopped after saving the epoch, as requested.',flush=True); break
