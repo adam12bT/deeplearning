@@ -96,7 +96,7 @@ def main():
     request_path.write_text(json.dumps(REQUEST, indent=2))
     code = subprocess.run([sys.executable, '-u', '-m', 'mlops.kaggle.pipeline', '--request', str(request_path)],
                           cwd=repo, env=environment).returncode
-    for name in ('pipeline.json', 'run_config.json', 'history.json', 'validation.json', 'train.log', 'data.log', 'tokens.log', 'samples.log'):
+    for name in ('pipeline.json', 'run_config.json', 'history.json', 'validation.json', 'tokenizer_check.json', 'tokenizer.log', 'train.log', 'data.log', 'tokens.log', 'samples.log'):
         source = repo / 'work/run' / name
         if source.exists(): (OUTPUT / name).write_bytes(source.read_bytes())
     samples = repo / 'work/run/samples'

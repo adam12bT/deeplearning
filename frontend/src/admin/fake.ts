@@ -17,6 +17,8 @@ const base = (id:string, settings:Settings, history:Epoch[], extra:Partial<RunDe
   updated_utc:iso(80000000), finished_utc:iso(80000000), train_loss:history.at(-1)?.train_loss??null,
   val_loss:history.at(-1)?.val_loss??null, best_val_loss:history.length?Math.min(...history.map(h=>h.val_loss)):null,
   epoch_seconds_avg:120, eta_seconds:0, samples:history.map(h=>`samples/epoch_${String(h.epoch).padStart(3,'0')}.png`),
+  tokenizer:{release:'landscape-large-v1', extended:false, vocab_size:2048, base_vocab:2048, added_tokens:0,
+    bad_pixels_before:0.004, bad_pixels_after:0.004, worst_combination:'dawn/volcano/rock/ocean/settlement', warning:null},
   has_checkpoint:true, has_best:true, launch:null, history, error:null,
   sessions:[{started_utc:iso(86400000), git_commit:'253593e52b31b1246294ef03aee6d056c60cc847', gpu:'Tesla T4'}], ...extra});
 
@@ -24,7 +26,8 @@ const runs:RunDetail[] = [
   base('run-20261222-091500-1a2b3c', {per_combination:32,epochs:30,batch_size:16,model_size:'large',seed:26431}, curve(24),
        {created_utc:iso(2*86400000), finished_utc:iso(2*86400000-3e6), updated_utc:iso(2*86400000-3e6)}),
   base('run-20261223-140000-4d5e6f', {per_combination:32,epochs:20,batch_size:32,model_size:'small',seed:7}, curve(20,1.15),
-       {created_utc:iso(86400000)}),
+       {created_utc:iso(86400000), tokenizer:{release:'landscape-large-v1', extended:true, vocab_size:2650, base_vocab:2048,
+        added_tokens:602, bad_pixels_before:0.231, bad_pixels_after:0.006, worst_combination:'night/mountains/snow/none/trees', warning:null}}),
   base('run-20261223-200000-778899', {per_combination:64,epochs:30,batch_size:16,model_size:'large',seed:26431}, curve(7),
        {state:'failed', stage:'training', reason:'No update for 41 minutes: the Kaggle session probably stopped (time limit, quota or crash). You can resume from the last saved epoch.',
         stalled:true, finished_utc:null, created_utc:iso(50000000), updated_utc:iso(40000000)}),

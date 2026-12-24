@@ -135,6 +135,7 @@ function LiveRun({run, detail, ask}:{run:Run|undefined; detail:RunDetail|null; a
       <div><dt>Time left</dt><dd>{run.state==='running' ? duration(run.eta_seconds) : '—'}</dd></div>
       <div><dt>Last update</dt><dd>{ago(run.updated_utc)}</dd></div>
     </dl>
+    <TokenizerNote t={run.tokenizer}/>
     <h3>Loss</h3>
     {d ? <LossChart history={d.history}/> : <p className="muted">Loading…</p>}
     <h3>Samples</h3>
@@ -145,6 +146,17 @@ function LiveRun({run, detail, ask}:{run:Run|undefined; detail:RunDetail|null; a
       <small>Same scenes and seeds every epoch, so sheets are comparable over time.</small>
     </> : <p className="muted">Sample sheets appear after each epoch.</p>}
   </section>;
+}
+
+const pct1 = (x?:number)=> x==null ? '—' : `${(x*100).toFixed(1)}%`;
+
+/** What the automatic tokenizer check decided for this run. */
+function TokenizerNote({t}:{t?:Run['tokenizer']}){
+  if(!t || t.vocab_size==null) return null;
+  if(t.warning) return <div className="notice error" role="alert"><strong>Tokenizer:</strong> {t.warning}</div>;
+  return <p className="muted small">{t.extended
+    ? `Tokenizer extended automatically: ${t.base_vocab} → ${t.vocab_size} codes (+${t.added_tokens}). Pixels it could not reproduce: ${pct1(t.bad_pixels_before)} → ${pct1(t.bad_pixels_after)} in the worst scene (${t.worst_combination}).`
+    : `Tokenizer covers this data: ${t.vocab_size} codes, worst scene ${pct1(t.bad_pixels_after)} unreproduced pixels; no extension needed.`}</p>;
 }
 
 function Deployments({overview, ask}:{overview:Overview; ask:(c:Confirm)=>void}){
@@ -183,7 +195,7 @@ function History({runs, overview, onView, ask}:{runs:Run[]; overview:Overview; o
         <td><span className="mono">{r.run_id}</span><br/><small>{when(r.created_utc)} · {short(r.git_commit)}</small></td>
         <td><StatePill run={r}/>{r.run_id===live && <span className="pill pill-live">live</span>}
           {r.state==='failed' && <small className="reason">{r.reason}</small>}</td>
-        <td><small>{r.settings.per_combination}/comb · {r.settings.epochs} ep<br/>batch {r.settings.batch_size} · {r.settings.model_size} · seed {r.settings.seed}</small></td>
+        <td><small>{r.settings.per_combination}/comb · {r.settings.epochs} ep<br/>batch {r.settings.batch_size} · {r.settings.model_size} · seed {r.settings.seed}{r.tokenizer?.vocab_size ? <><br/>{r.tokenizer.vocab_size} codes{r.tokenizer.extended ? ' (extended)' : ''}</> : null}</small></td>
         <td className="mono"><small title={r.data_version?.manifest_sha256}>{short(r.data_version?.manifest_sha256,10)}</small></td>
         <td>{r.best_val_loss?.toFixed(4) ?? '—'}</td>
         <td>{r.epoch}/{r.max_epochs ?? '—'}</td>

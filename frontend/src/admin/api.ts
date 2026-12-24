@@ -4,6 +4,8 @@ import {fakeApi} from './fake';
 
 export type Settings = {per_combination:number; epochs:number; batch_size:number; model_size:string; seed:number};
 export type Epoch = {epoch:number; train_loss:number; val_loss:number; seconds:number; lr?:number};
+export type Tokenizer = {release?:string; sha256?:string; extended?:boolean; vocab_size?:number; base_vocab?:number;
+  added_tokens?:number; bad_pixels_before?:number; bad_pixels_after?:number; worst_combination?:string|null; warning?:string|null};
 export type RunState = 'queued'|'running'|'finished'|'failed';
 export type Run = {
   run_id:string; state:RunState; reason:string|null; stalled:boolean; stage:string|null;
@@ -12,6 +14,7 @@ export type Run = {
   git_commit:string|null; gpu:string|null; created_utc:string|null; updated_utc:string|null; finished_utc:string|null;
   train_loss:number|null; val_loss:number|null; best_val_loss:number|null;
   epoch_seconds_avg:number|null; eta_seconds:number|null; samples:string[];
+  tokenizer?:Tokenizer|null;
   has_checkpoint:boolean; has_best:boolean; launch:{status:string; conclusion:string|null; url:string}|null;
 };
 export type RunDetail = Run & {history:Epoch[]; error:{stage:string; message:string; log_tail:string}|null;

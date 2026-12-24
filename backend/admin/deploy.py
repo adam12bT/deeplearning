@@ -59,6 +59,24 @@ class ReleasePublisher:
         tags = {t.name: t.target_commit for t in self.api.list_repo_refs(self.release_repo, repo_type='model').tags}
         return tags.get(version)
 
+    def run_tokenizer(self, run_id, directory):
+        """The tokenizer the run trained with: its own extended one, or the pinned base.
+
+        build_bundle then checks it against the checkpoint, so a model never ships
+        with the wrong tokenizer.
+        """
+        from huggingface_hub import hf_hub_download
+        config = json.loads(Path(hf_hub_download(self.run_repo, f'runs/{run_id}/run_config.json', repo_type='model',
+                                                 token=self.token, local_dir=directory)).read_text())
+        if (config.get('tokenizer') or {}).get('extended'):
+            return hf_hub_download(self.run_repo, f'runs/{run_id}/tokenizer.pt', repo_type='model',
+                                   token=self.token, local_dir=directory)
+        registry = json.loads(self.registry_path.read_text())
+        release = config.get('tokenizer_release') or self.config['tokenizer_release']
+        remote = registry['releases'][release]['remote']
+        return hf_hub_download(remote['repo_id'], f"{remote['path']}/tokenizer.pt",
+                               revision=remote['revision'], repo_type='model', token=self.token)
+
     def publish(self, run_id, step=lambda text: None):
         from huggingface_hub import hf_hub_download
         from mlops.release import build_bundle, verify_release
@@ -75,10 +93,7 @@ class ReleasePublisher:
             checkpoint = hf_hub_download(self.run_repo, f'runs/{run_id}/best.pt', repo_type='model',
                                          token=self.token, local_dir=tmp)
             step('Downloading the tokenizer')
-            registry = json.loads(self.registry_path.read_text())
-            remote = registry['releases'][self.config['tokenizer_release']]['remote']
-            tokenizer = hf_hub_download(remote['repo_id'], f"{remote['path']}/tokenizer.pt",
-                                        revision=remote['revision'], repo_type='model', token=self.token)
+            tokenizer = self.run_tokenizer(run_id, tmp)
             step('Building the release')
             target = Path(tmp) / 'release' / version
             record = build_bundle(version, checkpoint, tokenizer, target)

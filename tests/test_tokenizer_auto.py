@@ -1,0 +1,154 @@
+"""Automatic tokenizer check and extension: tiny synthetic patches, no dataset or GPU."""
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import torch
+
+from mlops.kaggle.pipeline import Pipeline, StageError, sha
+from mlops.run_request import RunRequest, load_config
+from tokenizer import auto_extend
+from tokenizer.checkpoints import load_tokenizer
+
+COMMIT = 'a' * 40
+
+
+def solid(r, g, b):
+    """A 2x2 patch of one colour, as the tokenizer stores it (R x4, G x4, B x4)."""
+    return torch.tensor([r] * 4 + [g] * 4 + [b] * 4, dtype=torch.float32) / 255
+
+
+GRASS, SAND, ROCK = solid(91, 136, 76), solid(197, 158, 96), solid(122, 127, 126)
+SNOW, ICE = solid(240, 244, 250), solid(196, 222, 240)
+BASE = torch.stack([GRASS, SAND, ROCK])
+
+
+def groups(**scenes):
+    return {key: torch.stack(patches * 50) for key, patches in scenes.items()}
+
+
+def save_codec(path, book):
+    torch.save(dict(model_type='pixel_patch_v1', codebook=book,
+                    config=dict(num_embeddings=len(book), patch_size=2, in_channels=3)), path)
+
+
+class CodebookTests(unittest.TestCase):
+    def test_known_colours_need_nothing(self):
+        data = groups(**{'day/plains/grass': [GRASS, ROCK], 'day/plains/sand': [SAND]})
+        self.assertEqual(auto_extend.coverage(data, BASE, 4)['worst'], 0.)
+        book, added = auto_extend.extend_codebook(BASE, torch.cat(list(data.values())), 16, 4, seed=1)
+        self.assertEqual(added, 0); self.assertIs(book, BASE)
+
+    def test_new_biome_is_added_without_touching_old_codes(self):
+        data = groups(**{'day/plains/grass': [GRASS], 'night/mountains/snow': [SNOW, ICE, ROCK]})
+        before = auto_extend.coverage(data, BASE, 4)
+        self.assertEqual(before['combinations'][0]['combination'], 'night/mountains/snow')
+        self.assertAlmostEqual(before['worst'], 2 / 3, places=5)
+        book, added = auto_extend.extend_codebook(BASE, data['night/mountains/snow'], 16, 4, seed=1)
+        self.assertEqual(added, 2)
+        self.assertTrue(torch.equal(book[:3], BASE))                    # old codes keep their meaning
+        self.assertEqual(auto_extend.coverage(data, book, 4)['worst'], 0.)
+        exact = {tuple((row * 255).round().int().tolist()) for row in book[3:]}
+        self.assertEqual(exact, {tuple((p * 255).round().int().tolist()) for p in (SNOW, ICE)})
+
+    def test_budget_limits_new_codes(self):
+        colours = [solid(200 + i, 200, 200) for i in range(0, 50, 5)]
+        book, added = auto_extend.extend_codebook(BASE, torch.stack(colours * 5), 3, 0, seed=1)
+        self.assertLessEqual(added, 3); self.assertEqual(len(book), 3 + added)
+
+
+class RunTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()); self.base = self.tmp / 'base.pt'; save_codec(self.base, BASE)
+        (self.tmp / 'manifest.json').write_text('{}')
+
+    def run_check(self, data, **options):
+        with patch.object(auto_extend, 'train_patches', lambda *a: (data, ['a.png'])):
+            return auto_extend.run(self.tmp / 'manifest.json', self.tmp, self.base, self.tmp / 'out.pt',
+                                   self.tmp / 'report.json', device='cpu', **options)
+
+    def test_extends_when_worst_scene_is_over_the_limit(self):
+        result = self.run_check(groups(**{'day/plains/grass': [GRASS], 'night/mountains/snow': [SNOW, ROCK]}))
+        self.assertTrue(result['extended']); self.assertEqual((result['base_vocab'], result['vocab_size']), (3, 4))
+        self.assertEqual(result['after']['worst'], 0.); self.assertIsNone(result['warning'])
+        codec = load_tokenizer(self.tmp / 'out.pt', torch.device('cpu'))
+        self.assertEqual(codec.cfg.num_embeddings, 4)
+        fit = torch.load(self.tmp / 'out.pt', weights_only=False)['fit']
+        self.assertEqual((fit['split'], fit['test_used'], fit['parent_sha256']), ('train', False, sha(self.base)))
+        self.assertEqual(json.loads((self.tmp / 'report.json').read_text())['sha256'], sha(self.tmp / 'out.pt'))
+
+    def test_keeps_base_when_covered_or_disabled(self):
+        covered = self.run_check(groups(**{'day/plains/grass': [GRASS, SAND]}))
+        self.assertFalse(covered['extended']); self.assertEqual(covered['sha256'], sha(self.base))
+        off = self.run_check(groups(**{'night/mountains/snow': [SNOW]}), allow_extend=False)
+        self.assertFalse(off['extended']); self.assertIn('turned off', off['warning'])
+
+    def test_full_vocabulary_is_an_error(self):
+        with self.assertRaises(SystemExit):
+            self.run_check(groups(**{'night/mountains/snow': [SNOW]}), max_vocab=3)
+
+
+class BytesStore:
+    def __init__(self, files=None): self.files = files or {}; self.uploads = []
+    def upload(self, run_id, files, message): self.uploads.append((message, sorted(files))); return len(files)
+    def download(self, run_id, name, directory):
+        if name not in self.files: return None
+        path = Path(directory) / name; path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(self.files[name]); return path
+
+
+class PipelineTokenizerTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        cwd = os.getcwd(); os.chdir(tmp.name); self.addCleanup(os.chdir, cwd)
+        Path('work/run').mkdir(parents=True); Path('dataset').mkdir(); Path('dataset/manifest.json').write_text('{}')
+        self.config = load_config()
+
+    def pipeline(self, store, **changes):
+        values = dict(run_id='run-20261224-120000-abc123', git_commit=COMMIT, per_combination=8, epochs=2, **changes)
+        p = Pipeline(RunRequest(**values).validate(), self.config, store, require_gpu=False)
+
+        def fetch():
+            save_codec(Path('work/tokenizer_base.pt'), BASE)
+            return dict(release='landscape-large-v1', sha256=sha('work/tokenizer_base.pt'))
+        p.fetch_tokenizer = fetch
+
+        def command(stage, arguments, log):   # run the step in-process instead of a subprocess
+            with patch.object(sys, 'argv', ['auto_extend', *arguments[2:]]), \
+                 patch.object(auto_extend, 'train_patches', lambda *a: (self.data, [])), \
+                 patch.object(auto_extend.torch.cuda, 'is_available', lambda: False):
+                auto_extend.main()
+        p.command = command
+        return p
+
+    def test_new_run_extends_and_saves_the_tokenizer_with_the_run(self):
+        self.data = groups(**{'night/mountains/snow': [SNOW, ICE], 'day/plains/grass': [GRASS]})
+        store = BytesStore(); info = self.pipeline(store).prepare_tokenizer(None)
+        self.assertTrue(info['extended']); self.assertEqual(info['vocab_size'], 5)
+        self.assertEqual(info['sha256'], sha('work/tokenizer.pt')); self.assertNotEqual(info['sha256'], info['base_sha256'])
+        self.assertIn(['tokenizer.pt'], [files for _, files in store.uploads])
+
+    def test_covered_data_trains_with_the_base_tokenizer(self):
+        self.data = groups(**{'day/plains/grass': [GRASS, ROCK]})
+        store = BytesStore(); info = self.pipeline(store).prepare_tokenizer(None)
+        self.assertFalse(info['extended']); self.assertEqual(info['sha256'], info['base_sha256'])
+        self.assertEqual(store.uploads, [])
+
+    def test_resume_reuses_the_runs_own_tokenizer(self):
+        save_codec(Path('extended.pt'), torch.cat([BASE, SNOW[None]]))
+        blob = Path('extended.pt').read_bytes()
+        prior = dict(tokenizer=dict(extended=True, sha256=sha('extended.pt'), vocab_size=4))
+        info = self.pipeline(BytesStore({'tokenizer.pt': blob}), resume=True).prepare_tokenizer(prior)
+        self.assertEqual(info, prior['tokenizer']); self.assertEqual(sha('work/tokenizer.pt'), sha('extended.pt'))
+        with self.assertRaisesRegex(StageError, 'missing'):
+            self.pipeline(BytesStore(), resume=True).prepare_tokenizer(prior)
+        with self.assertRaisesRegex(StageError, 'differs'):
+            self.pipeline(BytesStore(), resume=True).prepare_tokenizer(dict(tokenizer=dict(extended=False, sha256='x')))
+
+
+if __name__ == '__main__':
+    unittest.main()

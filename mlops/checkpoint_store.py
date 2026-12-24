@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 
-ALLOWED = re.compile(r'^(run_config\.json|pipeline\.json|history\.json|validation\.json|status\.json|'
+ALLOWED = re.compile(r'^(run_config\.json|pipeline\.json|history\.json|validation\.json|status\.json|tokenizer_check\.json|tokenizer\.pt|'
                      r'last\.pt|best\.pt|train\.log|samples/[\w.-]+\.png)$')
 
 

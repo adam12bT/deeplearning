@@ -94,6 +94,7 @@ class RunReader:
         result = dict(run_id=run_id, state=state, reason=reason, stalled=stalled, stage=pipeline.get('stage'),
                       epoch=len(history), max_epochs=settings.get('epochs') or pipeline.get('max_epochs'),
                       settings=settings, model=config.get('model'), data_version=config.get('data_version'),
+                      tokenizer=config.get('tokenizer'),
                       git_commit=config.get('git_commit') or pipeline.get('git_commit'),
                       gpu=(config.get('environment') or {}).get('gpu'),
                       created_utc=config.get('created_utc') or pipeline.get('created_utc'),
@@ -105,7 +106,7 @@ class RunReader:
                       has_checkpoint='last.pt' in files, has_best='best.pt' in files, launch=launch)
         if with_history:
             result.update(history=history, error=pipeline.get('error'), sessions=config.get('sessions', []),
-                          tokenizer=config.get('tokenizer'), checkpoint_sync=pipeline.get('checkpoint_sync'))
+                          checkpoint_sync=pipeline.get('checkpoint_sync'))
         return result
 
     def list(self):

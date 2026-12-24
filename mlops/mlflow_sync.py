@@ -88,7 +88,10 @@ def run_params(config):
                   test_fingerprint=version.get('test_fingerprint'), data_images=version.get('images'))
     tokenizer = config.get('tokenizer') or {}
     params.update(tokenizer_sha256=tokenizer.get('sha256'), tokenizer_revision=tokenizer.get('revision'),
-                  tokenizer_release=config.get('tokenizer_release'))
+                  tokenizer_release=config.get('tokenizer_release'), tokenizer_extended=tokenizer.get('extended', False),
+                  tokenizer_vocab=tokenizer.get('vocab_size'), tokenizer_added=tokenizer.get('added_tokens'),
+                  tokenizer_bad_pixels_before=tokenizer.get('bad_pixels_before'),
+                  tokenizer_bad_pixels_after=tokenizer.get('bad_pixels_after'))
     return params
 
 
@@ -127,7 +130,7 @@ def sync_run(source, run_id, uri, cache_dir, experiment=EXPERIMENT):
         if name not in logged:
             tracker.artifact(source.fetch(run_id, name), 'samples'); logged.add(name)
     if state in TERMINAL:
-        for name in ('run_config.json', 'pipeline.json', 'validation.json'):
+        for name in ('run_config.json', 'pipeline.json', 'validation.json', 'tokenizer_check.json'):
             if source.read_json(run_id, name) is not None: tracker.artifact(source.fetch(run_id, name), 'records')
         tracker.finish(TERMINAL[state])
     marker_path.write_text(json.dumps(dict(updated_utc=status.get('updated_utc'), state=state,

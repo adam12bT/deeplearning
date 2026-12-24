@@ -1,7 +1,8 @@
 """Full training run inside a Kaggle session, from a fresh clone of the repo.
 
 generate data -> validate (fixed test set) -> download pinned tokenizer ->
-extract tokens -> train -> preview samples. After every epoch the checkpoint,
+check it against the new data, extending it if needed -> extract tokens ->
+train -> preview samples. After every epoch the checkpoint,
 history and status are uploaded to the private Hugging Face run repo, so a
 session that dies can be resumed with the same run id.
 
@@ -31,7 +32,8 @@ from mlops.run_request import RunRequest, load_config
 # resumed session must produce identical identities to continue training.
 DATASET = 'dataset'
 WORK = Path('work')
-TOKENIZER = WORK / 'tokenizer.pt'
+BASE_TOKENIZER = WORK / 'tokenizer_base.pt'
+TOKENIZER = WORK / 'tokenizer.pt'   # what this run trains with (base or extended)
 TOKENS = WORK / 'tokens'
 CHECKPOINTS = WORK / 'checkpoints'
 RUN = WORK / 'run'
@@ -75,7 +77,7 @@ class Pipeline:
     def sync(self, message, weights=False):
         files = {'pipeline.json': RUN / 'pipeline.json', 'run_config.json': RUN / 'run_config.json',
                  'history.json': RUN / 'history.json', 'status.json': RUN / 'status.json',
-                 'validation.json': RUN / 'validation.json'}
+                 'validation.json': RUN / 'validation.json', 'tokenizer_check.json': RUN / 'tokenizer_check.json'}
         if weights:
             files.update({'last.pt': CHECKPOINTS / 'last.pt', 'best.pt': CHECKPOINTS / 'best.pt'})
         self.store.upload(self.request.run_id, files, message)
@@ -158,12 +160,56 @@ class Pipeline:
         from huggingface_hub import hf_hub_download
         path = hf_hub_download(remote['repo_id'], f"{remote['path']}/tokenizer.pt", revision=remote['revision'],
                                repo_type='model', token=os.environ.get('HF_TOKEN'))
-        WORK.mkdir(exist_ok=True); shutil.copy2(path, TOKENIZER)
-        digest = sha(TOKENIZER)
+        WORK.mkdir(exist_ok=True); shutil.copy2(path, BASE_TOKENIZER)
+        digest = sha(BASE_TOKENIZER)
         if digest != release['tokenizer_sha256'] or digest != release['files']['tokenizer.pt']:
             raise StageError('downloading_tokenizer', 'Downloaded tokenizer does not match the registry checksum')
         return dict(release=self.config['tokenizer_release'], repo_id=remote['repo_id'],
                     revision=remote['revision'], sha256=digest)
+
+    def prepare_tokenizer(self, prior):
+        """Base tokenizer, checked against this run's data and extended when it falls short.
+
+        A resumed run reuses exactly the tokenizer its checkpoint was trained with.
+        """
+        base = self.fetch_tokenizer()
+        info = dict(base, base_sha256=base['sha256'], extended=False)
+        if prior:
+            before = prior.get('tokenizer') or {}
+            if before.get('extended'):
+                path = self.store.download(self.request.run_id, 'tokenizer.pt', WORK / 'download')
+                if path is None: raise StageError('checking_tokenizer', 'The extended tokenizer of this run is missing')
+                shutil.copy2(path, TOKENIZER)
+            else:
+                shutil.copy2(BASE_TOKENIZER, TOKENIZER)
+            if sha(TOKENIZER) != before.get('sha256'):
+                raise StageError('checking_tokenizer', 'Tokenizer differs from the one this run was trained with')
+            return before
+        auto = self.config.get('tokenizer_auto') or {}
+        self.status('checking_tokenizer')
+        arguments = ['-m', 'tokenizer.auto_extend', '--manifest', f'{DATASET}/manifest.json', '--root', DATASET,
+                     '--tokenizer', BASE_TOKENIZER.as_posix(), '--out', TOKENIZER.as_posix(),
+                     '--report', (RUN / 'tokenizer_check.json').as_posix(),
+                     '--max-bad-fraction', str(auto.get('max_bad_pixel_fraction', 0.02)),
+                     '--tolerance', str(auto.get('pixel_tolerance', 4)),
+                     '--per-combination', str(auto.get('sample_per_combination', 16)),
+                     '--extend-tokens', str(auto.get('extend_tokens', 1024)),
+                     '--max-vocab', str(auto.get('max_vocab', 4096)), '--seed', str(auto.get('seed', 731301))]
+        if not auto.get('enabled', True): arguments.append('--no-extend')
+        self.command('checking_tokenizer', arguments, 'tokenizer.log')
+        report = json.loads((RUN / 'tokenizer_check.json').read_text())
+        if report['sha256'] != sha(TOKENIZER): raise StageError('checking_tokenizer', 'Tokenizer report does not match')
+        after = report.get('after') or report['before']
+        info.update(sha256=report['sha256'], extended=report['extended'], vocab_size=report['vocab_size'],
+                    base_vocab=report['base_vocab'], added_tokens=report['added_tokens'],
+                    bad_pixels_before=report['before']['worst'], bad_pixels_after=after['worst'],
+                    worst_combination=after['combinations'][0]['combination'] if after['combinations'] else None,
+                    warning=report.get('warning'))
+        if info['extended']:
+            # Saved with the run: resume and deploy need this exact file.
+            self.store.upload(self.request.run_id, {'tokenizer.pt': TOKENIZER}, f'{self.request.run_id}: extended tokenizer')
+        if info['warning']: self.status('checking_tokenizer', tokenizer_warning=info['warning'])
+        return info
 
     def extract(self):
         self.status('extracting_tokens')
@@ -293,7 +339,7 @@ class Pipeline:
             if prior and prior.get('data_version', {}).get('manifest_sha256') not in (None, data['manifest_sha256']):
                 raise StageError('validating_data', 'Regenerated data differs from the original run; cannot resume')
             record['data_version'] = data
-            record['tokenizer'] = self.fetch_tokenizer()
+            record['tokenizer'] = self.prepare_tokenizer(prior)
             (RUN / 'run_config.json').write_text(json.dumps(record, indent=2))
             self.sync('data ready')
             self.extract()

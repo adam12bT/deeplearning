@@ -2,6 +2,15 @@
   "github_repo": "https://github.com/adam12bT/deeplearning.git",
   "checkpoint_repo": "adamnouassida5/pixel-landscape-training",
   "tokenizer_release": "landscape-large-v1",
+  "tokenizer_auto": {
+    "enabled": true,
+    "max_bad_pixel_fraction": 0.02,
+    "pixel_tolerance": 4,
+    "sample_per_combination": 16,
+    "extend_tokens": 1024,
+    "max_vocab": 4096,
+    "seed": 731301
+  },
   "data": {
     "generator": "datasets/generate_compositional.py",
     "generator_seed": 92731,
