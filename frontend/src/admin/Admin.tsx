@@ -221,8 +221,13 @@ export default function Admin(){
 
   const refresh = useCallback(async()=>{
     try{
-      const [o,r] = await Promise.all([api.overview(), api.runs()]);
-      setOverview(o); setRuns(r.runs); setError(''); setUpdated(new Date());
+      // Overview first: the page still opens (and says what is missing) when
+      // run history is unavailable, e.g. before HF_TOKEN is set.
+      const runsCall = api.runs();
+      runsCall.catch(()=>{});
+      setOverview(await api.overview()); setUpdated(new Date());
+      const r = await runsCall;
+      setRuns(r.runs); setError('');
       const target = r.runs.find(x=>x.run_id===focus) ?? r.runs.find(x=>x.state==='queued'||x.state==='running') ?? r.runs[0];
       if(target) setDetail(await api.run(target.run_id));
     }catch(e){

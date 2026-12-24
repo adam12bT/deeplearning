@@ -101,4 +101,10 @@ def create_app(settings=None,runtime=None):
     return app
 
 
-app=create_app()
+
+def __getattr__(name):
+    # uvicorn reads backend.app:app; importing create_app alone builds nothing.
+    if name=='app':
+        globals()['app']=create_app()
+        return globals()['app']
+    raise AttributeError(name)
