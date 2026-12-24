@@ -21,6 +21,7 @@ SOURCES = [
 ]
 FILES = ['models/registry.json', 'configs/training.json', 'frontend/package.json', 'frontend/package-lock.json',
          'frontend/index.html', 'frontend/vite.config.ts', 'frontend/tsconfig.json']
+BINARY = {'.png', '.jpg', '.jpeg', '.gif', '.ico', '.webp', '.woff', '.woff2'}
 SKIP = ('__pycache__', 'backend/tests/')
 FORBIDDEN = ('.env', '.pt', '.pth', '.ckpt', '.safetensors', '.npz', 'token')
 
@@ -46,6 +47,11 @@ def build(target):
             raise SystemExit(f'Refusing to ship {relative}')
         destination = target / relative; destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / relative, destination)
+    # Windows checkouts may hold CRLF; the Linux build needs LF (Dockerfile RUN lines).
+    for path in target.rglob('*'):
+        if path.is_file() and path.suffix.lower() not in BINARY:
+            data = path.read_bytes()
+            if b'\r\n' in data: path.write_bytes(data.replace(b'\r\n', b'\n'))
     dirty = bool(git('status', '--porcelain', '--', *{c.split('/')[0] for c in copied}))
     source = dict(repository='https://github.com/adam12bT/deeplearning', commit=git('rev-parse', 'HEAD'),
                   uncommitted_changes=dirty, files=len(copied))
