@@ -23,14 +23,19 @@ def verify_release(directory):
     return metadata
 
 
-def export(version,checkpoint_path):
+def build_bundle(version,checkpoint_path,tokenizer_path,target):
+    """Write model.pt + tokenizer.pt + release.json into a new folder; return the record.
+
+    Strips optimizer and RNG state. The tokenizer must be the exact file the
+    checkpoint was trained with (checked by SHA-256).
+    """
     import torch
     if not re.fullmatch(r'[a-z0-9][a-z0-9.-]{0,63}',version):raise ValueError('Invalid version')
-    target=ROOT/'artifacts/releases'/version
+    target=Path(target)
     if target.exists():raise ValueError('Release exists; use a new version instead of overwriting weights')
-    checkpoint_path=Path(checkpoint_path)
+    checkpoint_path=Path(checkpoint_path);codec=Path(tokenizer_path)
     c=torch.load(checkpoint_path,map_location='cpu',weights_only=True)
-    codec=Path(c['tokenizer']['checkpoint'])
+    if c.get('model_type')!='compositional_v2':raise ValueError('Expected a compositional_v2 checkpoint')
     if sha(codec)!=c['tokenizer']['checkpoint_sha256']:raise ValueError('Tokenizer mismatch')
     target.mkdir(parents=True)
     bundle={k:c[k] for k in ('config','model_state','conditions_metadata','tokenizer','epoch')}
@@ -43,7 +48,15 @@ def export(version,checkpoint_path):
         best_val_loss=c['best_val_loss'],files={name:sha(target/name) for name in ('model.pt','tokenizer.pt')})
     (target/'release.json').write_text(json.dumps(record,indent=2)+'\n')
     verify_release(target)
-    return target,record
+    return record
+
+
+def export(version,checkpoint_path):
+    c_path=Path(checkpoint_path)
+    import torch
+    codec=torch.load(c_path,map_location='cpu',weights_only=True)['tokenizer']['checkpoint']
+    target=ROOT/'artifacts/releases'/version
+    return target,build_bundle(version,c_path,codec,target)
 
 
 def main():

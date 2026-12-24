@@ -111,3 +111,21 @@ def generate(request:GenerationRequest,settings):
         if any(word in message for word in ('quota','exceeded','gpu duration')):
             raise ServiceError('gpu_quota','Hugging Face GPU quota is exhausted. Wait for its reset and try again.',429) from None
         raise ServiceError('generation_failed','The image service is unavailable. Please try again later.') from None
+
+
+def generate_local(request:GenerationRequest,holder):
+    """Generate with the model served in this container (Docker Space, CPU)."""
+    seed=request.seed if request.seed is not None else secrets.randbelow(2147483648)
+    try:
+        result=holder.generate(request.scene.model_dump(),seed,request.temperature)
+    except ValueError:
+        raise ServiceError('invalid_generation','The live model does not support this scene.',422) from None
+    except Exception as error:
+        logger.exception('Local generation failed: %s',type(error).__name__)
+        raise ServiceError('generation_failed','The image service is unavailable. Please try again later.') from None
+    if result is None:
+        raise ServiceError('model_loading','The model is still loading. Please retry in a minute.',503)
+    model,png,seconds=result
+    return GenerationResult(image_base64=base64.b64encode(png).decode(),seed=seed,
+        model_version=model.pointer.version,checkpoint_sha256=model.pointer.checkpoint_sha256,
+        seconds=round(seconds,2),scene=request.scene)

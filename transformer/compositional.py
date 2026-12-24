@@ -84,6 +84,47 @@ class CompositionalTransformer(nn.Module):
         return logits,loss
 
     @torch.no_grad()
+    def generate_cached(self,conditions,temperature=1.,top_k=50):
+        """Same sampling as generate(), with a key/value cache: each step only
+        processes the newest token instead of the whole sequence. Inference only."""
+        if temperature<=0: raise ValueError('temperature must be positive')
+        if top_k is not None and top_k<1: raise ValueError('top_k must be positive or None')
+        self.eval()
+        batch=len(conditions); width=self.cfg.n_embd
+        if conditions.shape!=(batch,self.prefix_size):
+            raise ValueError(f'Expected conditions with shape (batch,{self.prefix_size})')
+        prefix=torch.stack([embedding(conditions[:,i]) for i,embedding in enumerate(self.condition_emb)],dim=1)
+        extra=([projection(prefix.flatten(1)).unsqueeze(1) for projection in self.condition_projections]
+               if self.cfg.layer_conditioning else None)
+        x=prefix+self.pos_emb[:,:self.prefix_size]
+        caches=[None]*len(self.blocks); tokens=[]
+        for step in range(self.cfg.block_size):
+            h=x; length=h.shape[1]
+            for i,block in enumerate(self.blocks):
+                if extra is not None: h=h+extra[i]
+                attention=block.attn
+                q,k,v=attention.qkv_proj(block.ln1(h)).split(width,dim=2)
+                q,k,v=(t.view(batch,length,attention.n_head,attention.head_dim).transpose(1,2) for t in (q,k,v))
+                if caches[i] is not None:
+                    k=torch.cat([caches[i][0],k],dim=2); v=torch.cat([caches[i][1],v],dim=2)
+                caches[i]=(k,v)
+                # First pass covers the prefix (causal); later passes are one new
+                # token that may attend to everything before it.
+                out=F.scaled_dot_product_attention(q,k,v,is_causal=step==0)
+                h=h+attention.out_proj(out.transpose(1,2).contiguous().view(batch,length,width))
+                h=h+block.mlp(block.ln2(h))
+            logits=self.lm_head(self.ln_f(h[:,-1]))/temperature
+            if top_k is not None:
+                cutoff=torch.topk(logits,min(top_k,self.cfg.vocab_size)).values[:,-1:]
+                logits=logits.masked_fill(logits<cutoff,-float('inf'))
+            token=torch.multinomial(F.softmax(logits,dim=-1),1)
+            tokens.append(token)
+            position=self.prefix_size+step
+            if step+1<self.cfg.block_size:
+                x=self.token_emb(token)+self.pos_emb[:,position:position+1]
+        return torch.cat(tokens,dim=1)
+
+    @torch.no_grad()
     def generate(self,conditions,temperature=1.,top_k=50):
         if temperature<=0: raise ValueError('temperature must be positive')
         if top_k is not None and top_k<1: raise ValueError('top_k must be positive or None')
