@@ -61,6 +61,16 @@ class CodebookTests(unittest.TestCase):
         self.assertLessEqual(added, 3); self.assertEqual(len(book), 3 + added)
 
 
+class MemoryTests(unittest.TestCase):
+    def test_nearest_is_the_same_in_small_pieces(self):
+        # The Kaggle run ran out of GPU memory comparing 1024 centres with ~10^6 patches at once.
+        torch.manual_seed(0); points, centers = torch.rand(500, 12), torch.rand(70, 12)
+        exact = torch.cdist(points, centers).argmin(1)
+        for budget in (1, 7, 64, 1 << 24):
+            with self.subTest(budget=budget):
+                self.assertTrue(torch.equal(auto_extend.nearest(points, centers, budget), exact))
+
+
 class RunTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()); self.base = self.tmp / 'base.pt'; save_codec(self.base, BASE)

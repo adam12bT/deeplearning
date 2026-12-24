@@ -27,10 +27,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tokenizer.pixel_patches import PixelPatchTokenizer
 
 
-def nearest(points, centers, chunk=4096):
+def nearest(points, centers, budget=1 << 24):
+    """Index of the nearest centre for each point, in pieces of at most `budget` distances
+    (64 MB of floats), however many points and centres there are."""
     norms = centers.square().sum(1); labels = []
-    for part in points.split(chunk):
-        labels.append((part.square().sum(1, keepdim=True) - 2 * part @ centers.T + norms).argmin(1))
+    rows = max(1, budget // max(1, len(centers)))
+    for part in points.split(rows):
+        best = torch.full((len(part),), float('inf'), device=part.device)
+        index = torch.zeros(len(part), dtype=torch.long, device=part.device)
+        base = part.square().sum(1, keepdim=True)
+        for start in range(0, len(centers), budget):
+            block = centers[start:start + budget]
+            value, where = (base - 2 * part @ block.T + norms[start:start + budget]).min(1)
+            better = value < best; best[better] = value[better]; index[better] = where[better] + start
+        labels.append(index)
     return torch.cat(labels)
 
 
@@ -64,8 +74,10 @@ def extend_codebook(codebook, patches, count, tolerance, seed, iterations=10):
         sizes = torch.bincount(labels, minlength=k)
         moved = sizes > 0
         centers[moved] = sums[moved] / sizes[moved, None]
-    # Snap each centre to a real patch so colours stay exact pixel-art values.
-    snapped = missed[nearest(centers, missed)]
+    # Snap each centre to a real patch so colours stay exact pixel-art values
+    # (unique patches only: pixel art repeats, which keeps this small).
+    candidates = torch.unique(missed, dim=0)
+    snapped = candidates[nearest(centers, candidates)]
     seen = {bytes((row * 255).round().byte().cpu().numpy()) for row in codebook}
     extra = []
     for row in snapped:
