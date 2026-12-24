@@ -6,7 +6,7 @@
     "generator": "datasets/generate_compositional.py",
     "generator_seed": 92731,
     "fixed_test_per_combination": 4,
-    "test_fingerprint": null
+    "test_fingerprint": "004582c48f75b482d1c482705b71e30e8c4284daab5002cdb8fc81c9556a58c5"
   },
   "model_presets": {
     "small": {"n_layer": 4, "n_head": 4, "n_embd": 256},
