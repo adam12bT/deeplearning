@@ -1,0 +1,21 @@
+# Adding a biome
+
+Example: `marsh` (swamp) ground, added on 2026-12-24.
+
+1. **Generator** (`datasets/generate_compositional.py`)
+   - Append the value to its field in `FIELDS`. Always append: old values keep their index.
+   - Draw it only inside `if ground=='<value>':` branches, so other scenes keep their pixels
+     and random draws. `tests/test_marsh_biome.py` checks old scenes against
+     `tests/old_scene_hashes.json`.
+   - Block combinations that make no sense in `EXCLUDED` (marsh: no mountains, no volcano).
+2. **Fixed test set**: the original scenes keep their pin (`test_fingerprint` with
+   `test_fingerprint_labels` in `configs/training.json`). The first Kaggle run with the new
+   biome records the whole test set's fingerprint in its `run_config.json`; copy it into
+   `test_fingerprint_all` to pin the new test images too.
+3. **Tokenizer**: nothing to do. Each run checks it and extends it if the new colours need it
+   (`tokenizer/auto_extend.py`).
+4. **Model**: train a new run from `/admin` (a new value cannot resume an older run).
+5. **Serving**: the interpreter only offers values the live model knows, so the new biome
+   appears on the public page once you deploy a model trained with it.
+6. **Samples**: add a scene with the new value to `EXTRA_SCENES` in `mlops/epoch_samples.py`
+   to see it in every epoch's sample sheet.

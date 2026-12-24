@@ -14,6 +14,19 @@ def test_fingerprint(hashes):
     return hashlib.sha256(json.dumps(rows,separators=(',',':')).encode()).hexdigest()
 
 
+def test_fingerprint_for(root,labels):
+    """Fingerprint of the test images whose labels all lie in `labels` ({field: [values]}).
+
+    Lets the original scenes keep their pin when new label values (a new biome) add test images.
+    """
+    root=Path(root).resolve(); hashes={}
+    for e in json.loads((root/'manifest.json').read_text()):
+        if e['split']!='test' or any(e[f] not in values for f,values in labels.items()): continue
+        with Image.open(root/e['path']) as im:
+            hashes[hashlib.sha256(im.tobytes()).hexdigest()]=(e['filename'],'test')
+    return test_fingerprint(hashes)
+
+
 def validate(root,write_report=True):
     root=Path(root).resolve()
     schema=json.loads((root/'schema.json').read_text())

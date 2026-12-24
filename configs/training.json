@@ -15,7 +15,37 @@
     "generator": "datasets/generate_compositional.py",
     "generator_seed": 92731,
     "fixed_test_per_combination": 4,
-    "test_fingerprint": "004582c48f75b482d1c482705b71e30e8c4284daab5002cdb8fc81c9556a58c5"
+    "test_fingerprint": "004582c48f75b482d1c482705b71e30e8c4284daab5002cdb8fc81c9556a58c5",
+    "test_fingerprint_labels": {
+      "sky": [
+        "dawn",
+        "day",
+        "night",
+        "sunset"
+      ],
+      "landform": [
+        "plains",
+        "mountains",
+        "volcano"
+      ],
+      "ground": [
+        "grass",
+        "sand",
+        "rock"
+      ],
+      "water": [
+        "none",
+        "river",
+        "lake",
+        "ocean"
+      ],
+      "objects": [
+        "none",
+        "trees",
+        "settlement"
+      ]
+    },
+    "test_fingerprint_all": null
   },
   "model_presets": {
     "small": {

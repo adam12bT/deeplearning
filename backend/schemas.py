@@ -6,7 +6,7 @@ class Scene(BaseModel):
     model_config = ConfigDict(extra='forbid')
     sky: Literal['dawn','day','night','sunset']
     landform: Literal['plains','mountains','volcano']
-    ground: Literal['grass','sand','rock']
+    ground: Literal['grass','sand','rock','marsh']   # marsh needs a model trained with it
     water: Literal['none','river','lake','ocean']
     objects: Literal['none','trees','settlement']
 

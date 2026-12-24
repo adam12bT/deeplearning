@@ -74,14 +74,15 @@ def create_app(settings=None,runtime=None):
             if current is None:
                 raise services.ServiceError('model_loading','The model is still loading. Please retry in a minute.',503)
             return dict(version=current.pointer.version,parameters=current.parameters,epoch=current.epoch,
-                        resolution=[64,64],checkpoint_sha256=current.pointer.checkpoint_sha256)
+                        resolution=[64,64],checkpoint_sha256=current.pointer.checkpoint_sha256,controls=current.names)
         version,release=services.active_release(settings)
         return dict(version=version,parameters=release['parameters'],epoch=release['epoch'],
                     resolution=[64,64],checkpoint_sha256=release['checkpoint_sha256'])
 
     @app.post('/v1/interpret',response_model=ScenePlan)
     async def interpret(request:PromptRequest):
-        return await services.interpret(request.prompt,settings)
+        current=holder.current if holder is not None else None
+        return await services.interpret(request.prompt,settings,current.names if current else None)
 
     @app.post('/v1/generations',response_model=GenerationResult)
     async def generate(request:GenerationRequest):

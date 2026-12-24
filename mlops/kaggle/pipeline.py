@@ -145,11 +145,21 @@ class Pipeline:
         except AssertionError as error:
             raise StageError('validating_data', f'Dataset validation failed: {error}') from None
         shutil.copy2(ROOT / DATASET / 'validation.json', RUN / 'validation.json')
-        pinned = data.get('test_fingerprint')
-        if pinned and result['test_fingerprint'] != pinned:
-            raise StageError('validating_data', 'The fixed test set differs from the pinned one in configs/training.json')
+        # The original scenes keep their pin when a new biome adds test images;
+        # the whole test set has its own pin once it has been recorded.
+        pinned, scope, whole = data.get('test_fingerprint'), data.get('test_fingerprint_labels'), data.get('test_fingerprint_all')
+        if scope:
+            from datasets.validate_compositional import test_fingerprint_for
+            original = test_fingerprint_for(ROOT / DATASET, scope)
+        else:
+            original = result['test_fingerprint']
+        if pinned and original != pinned:
+            raise StageError('validating_data', 'The fixed test set of the original scenes differs from the pin in configs/training.json')
+        if whole and result['test_fingerprint'] != whole:
+            raise StageError('validating_data', 'The fixed test set differs from test_fingerprint_all in configs/training.json')
         return dict(manifest_sha256=result['manifest_sha256'], test_fingerprint=result['test_fingerprint'],
-                    test_pinned=bool(pinned), images=result['images'], splits=result['splits'])
+                    original_test_fingerprint=original, test_pinned=bool(pinned), test_fully_pinned=bool(whole or (pinned and not scope)),
+                    images=result['images'], splits=result['splits'], combinations=result['combinations'])
 
     def fetch_tokenizer(self):
         self.status('downloading_tokenizer')

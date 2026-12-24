@@ -1,0 +1,22 @@
+{
+ "day/mountains/grass/river/trees": "270f31ec35dc68de84a20497cdab4c26daadaa5a422fea72800e507dd24c173d",
+ "day/mountains/grass/river/trees|clean": "1f27a1ec07d12a931823daf5627b257aac8edff37886673c0cf34f38b3a4a5ae",
+ "night/volcano/sand/river/none": "a647a2d41eb504797e06a70aeeeb981e8e8a8ccdd4969d692c34e3425ed8a05d",
+ "night/volcano/sand/river/none|clean": "7966604d1c2478e07bab0bebc4c3c983746aa8abaeb8492c0fba746e9ca722dc",
+ "sunset/plains/sand/ocean/trees": "be9c7e8103de52b1bceec4eeedc8f216eeb87f3a6d94b5518325968db2e8e612",
+ "sunset/plains/sand/ocean/trees|clean": "01475d430cfd46854811af4532826d0e7fba4a192ded67e489fc85b8b6150250",
+ "dawn/mountains/rock/lake/settlement": "fefffeea93abd1375b38b380a1746ef4e77017b6dbc8671ae64f070e332f6f12",
+ "dawn/mountains/rock/lake/settlement|clean": "eeba899a21a3f7fecc99f24b78466e37c5684c1c7b9cb33318a0bb86e2dded92",
+ "night/plains/grass/lake/settlement": "45fd0e816828b6ef8658ad4462b98c23658ab090703a96a619b449d7b0a55f94",
+ "night/plains/grass/lake/settlement|clean": "46f00ba6d9547fc216e48f84c890bbb2002056fded43a469430714240fd2045e",
+ "day/volcano/rock/none/none": "cc98d4bacce176ba22348f12aaac4234fa04e45a46fd7ec14414dab512786b06",
+ "day/volcano/rock/none/none|clean": "79fcae77bcf3df538c7c9b95160fbb07444f6e04fdf441fdf958a438fade1e68",
+ "sunset/plains/rock/river/trees": "57975d9c6782143191ebba2c373cfa0d6936605fbfde6093af37dd8769a2017b",
+ "sunset/plains/rock/river/trees|clean": "da7efe692bb80f57c71547d91696a2bbe10b3d55ea4f8230e6c3a7d12056e85f",
+ "dawn/plains/sand/none/settlement": "8a1e88346baeafee4cf673edf5834cf877291d69f5a2908fb8251c3543629177",
+ "dawn/plains/sand/none/settlement|clean": "6cfffca801b37083e0adb73a34b4e8b84570f83ab1810745f7716a555ebf1a4b",
+ "day/plains/grass/ocean/none": "0459f5169a00bdf97269083b1f3031a37337fe9abfa2f57a17df3b596b678184",
+ "day/plains/grass/ocean/none|clean": "dcffef50631a59c2ec5e88c5ac25ade2342502f28644febb47612ece1c7ef130",
+ "night/mountains/rock/ocean/trees": "d8f8fb9e4d8ab6bb371209ade31959dcd3590f174ca00846fccd42f703d31ef8",
+ "night/mountains/rock/ocean/trees|clean": "ac0dc55667928828376dcd79421af2aea430667ba53fe54f63137fb6b0e94cc6"
+}

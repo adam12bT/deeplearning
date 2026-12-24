@@ -16,12 +16,14 @@ from PIL import Image, ImageDraw
 FIELDS = {
     'sky': ['dawn', 'day', 'night', 'sunset'],
     'landform': ['plains', 'mountains', 'volcano'],
-    'ground': ['grass', 'sand', 'rock'],
+    'ground': ['grass', 'sand', 'rock', 'marsh'],   # new values go last: old indices never move
     'water': ['none', 'river', 'lake', 'ocean'],
     'objects': ['none', 'trees', 'settlement'],
 }
 HOLDOUTS = [dict(sky='night',landform='volcano',ground='sand'),
             dict(sky='sunset',landform='mountains',ground='grass')]
+# Combinations that make no sense and are never generated (a swamp sits on flat land).
+EXCLUDED = [dict(ground='marsh',landform='mountains'), dict(ground='marsh',landform='volcano')]
 SIZE = 64
 
 
@@ -46,6 +48,7 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
     for field,value in labels.items():
         if field not in FIELDS or value not in FIELDS[field]:
             raise ValueError(f'Invalid feature {field}={value}')
+    if excluded(labels): raise ValueError(f'Combination is not generated: {labels}')
     palettes={
         'day':((56,133,190),(191,223,224)),
         'night':((12,18,43),(63,71,101)),
@@ -88,7 +91,7 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
         draw.rectangle((x,y,min(63,x+width),y+1),fill=cloud)
         draw.rectangle((x+2,y-1,min(63,x+width-2),y+1),fill=cloud)
     # Every layer draws over a complete backdrop; no untouched black canvas.
-    ground_colors={'grass':(91,136,76),'sand':(197,158,96),'rock':(122,127,126)}
+    ground_colors={'grass':(91,136,76),'sand':(197,158,96),'rock':(122,127,126),'marsh':(80,93,57)}
     base=light(ground_colors[ground],sky)
     far=mix(light((110,128,129),sky),bottom,.30)
     draw.polygon(ridge(r,horizon,3)+[(68,64),(-4,64)],fill=far)
@@ -141,8 +144,8 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
         shade=mix(base,r.choice([(205,196,158),(48,73,59),(151,139,108)]),.23)
         draw.line((x,y,min(63,x+r.randint(0,2)),y),fill=shade)
     water_mask=Image.new('L',(64,64)); wd=ImageDraw.Draw(water_mask)
-    wc=light((51,126,159),sky)
-    edge=light((190,179,125) if ground=='sand' else (99,126,95),sky)
+    wc=light((62,94,77) if ground=='marsh' else (51,126,159),sky)   # marsh water is murky
+    edge=light((190,179,125) if ground=='sand' else (64,77,47) if ground=='marsh' else (99,126,95),sky)
     if water=='river':
         start=r.randint(18,46); bend=r.randint(-15,15)
         bend_amplitude=r.choice([3,4]); foreground_width=r.randint(9,13)
@@ -180,6 +183,29 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
                 color=mix(wc,light((192,213,205),sky),r.uniform(.15,.38))
                 for xx in range(x,min(64,x+r.randint(2,5))):
                     if water_mask.getpixel((xx,y)): draw.point((xx,y),fill=color)
+    if ground=='marsh':
+        # Marsh only: horizon mist, mud, lily pads and reeds (thickest near water).
+        # Other grounds never reach this, so their pixels and random draws are unchanged.
+        glow=(lambda c: light(mix(c,(235,240,225),.22),sky)) if sky=='night' else (lambda c: light(c,sky))
+        mist=mix(base,light((178,188,172),sky),.5)
+        for x in range(64):
+            if r.random()<.75: draw.point((x,horizon+6+r.randint(-1,1)),fill=mist)
+        mud=glow((64,58,41))
+        for _ in range(14):
+            x,y=r.randrange(64),r.randint(horizon+10,62)
+            if not water_mask.getpixel((x,y)): draw.line((x,y,min(63,x+r.randint(1,3)),y),fill=mud)
+        pad=glow((88,122,64))
+        for _ in range(10):
+            x,y=r.randrange(64),r.randint(horizon+9,62)
+            if water_mask.getpixel((x,y)) and water_mask.getpixel((min(63,x+1),y)): draw.line((x,y,x+1,y),fill=pad)
+        reed=glow((112,118,60)); tip=glow((98,63,38))
+        for _ in range(60):
+            x,y=r.randrange(64),r.randint(horizon+10,63)
+            if water_mask.getpixel((x,y)): continue
+            near=any(water_mask.getpixel((min(63,max(0,x+dx)),min(63,y+dy))) for dx in (-2,0,2) for dy in (0,2))
+            if not (near or r.random()<.2): continue
+            height=r.randint(2,5); draw.line((x,y,x,y-height),fill=reed)
+            if r.random()<.45: draw.point((x,y-height),fill=tip)
     # Place props on ground only, with foreground depth controlled by y.
     placed=[]
     if objects!='none':
@@ -203,7 +229,7 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
                 height=r.randint(7,12)
                 trunk=light((95,72,51),sky)
                 draw.line((x,y,x,y-height),fill=trunk,width=1)
-                leaves=light((45,103,64),sky)
+                leaves=light((49,74,49) if ground=='marsh' else (45,103,64),sky)
                 if ground=='sand':
                     for dx,dy in [(-6,-1),(-4,-3),(5,-2),(6,1)]:
                         draw.line((x,y-height,x+dx,y-height+dy),fill=leaves,width=1)
@@ -222,6 +248,16 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
     image.info['ground_mask']=ground_mask
     image.info['water_mask']=water_mask
     return image
+
+
+def excluded(labels):
+    return any(all(labels.get(key)==value for key,value in rule.items()) for rule in EXCLUDED)
+
+
+def combinations():
+    """Every generated label combination, in a stable order."""
+    choices=[dict(zip(FIELDS,values)) for values in itertools.product(*FIELDS.values())]
+    return [labels for labels in choices if not excluded(labels)]
 
 
 def reserved(labels):
@@ -273,7 +309,7 @@ def main():
         raise SystemExit(f'Refusing to overwrite nonempty directory: {root}')
     root.mkdir(parents=True,exist_ok=True)
     preview=root/'previews'; preview.mkdir()
-    choices=[dict(zip(FIELDS,values)) for values in itertools.product(*FIELDS.values())]
+    choices=combinations()
     # Show deliberate scenes, including moon + sand + volcano and river.
     examples=[
         ('day','mountains','grass','river','trees'),
@@ -284,6 +320,7 @@ def main():
         ('day','volcano','rock','none','none'),
         ('sunset','mountains','grass','river','trees'),
         ('dawn','plains','sand','none','settlement'),
+        ('dawn','plains','marsh','lake','trees'),
     ]
     sheet=Image.new('RGB',(6*132,len(examples)*154),(25,25,30)); draw=ImageDraw.Draw(sheet)
     for row,values in enumerate(examples):
@@ -297,7 +334,8 @@ def main():
     schema={'schema_version':2,'size':[64,64],'condition_fields':list(FIELDS),
             'condition_names':FIELDS,'heldout_rules':HOLDOUTS,'seed':args.seed,
             'clean_edges':args.clean_edges,
-            'per_combination':args.per_combination,'generator':'datasets/generate_compositional.py'}
+            'per_combination':args.per_combination,'generator':'datasets/generate_compositional.py',
+            'excluded_rules':EXCLUDED,'allowed_combinations':choices}
     if args.fixed_test_per_combination:
         schema.update(fixed_test_per_combination=args.fixed_test_per_combination,split_scheme='fixed_test_v1')
     (root/'schema.json').write_text(json.dumps(schema,indent=2))

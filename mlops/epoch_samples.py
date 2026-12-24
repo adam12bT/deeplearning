@@ -17,11 +17,13 @@ from transformer.compositional import CompositionalConfig, CompositionalTransfor
 SCENES = [('day', 'mountains', 'grass', 'river', 'trees'),
           ('sunset', 'volcano', 'rock', 'lake', 'none'),
           ('night', 'plains', 'grass', 'lake', 'settlement')]
+# Added to the sheet only when the checkpoint was trained with these values.
+EXTRA_SCENES = [('dawn', 'plains', 'marsh', 'lake', 'trees')]
 SCALE = 2; PAD = 4; LABEL = 14
 
 
 @torch.inference_mode()
-def render(checkpoint_path, scenes=SCENES, per_scene=3, seed=1234, device=None):
+def render(checkpoint_path, scenes=None, per_scene=3, seed=1234, device=None):
     """Return a PIL sheet: one row per scene, `per_scene` images each, fixed seed."""
     checkpoint = torch.load(checkpoint_path, map_location='cpu', weights_only=True)
     if checkpoint.get('model_type') != 'compositional_v2': raise ValueError('Expected a compositional_v2 checkpoint')
@@ -33,6 +35,8 @@ def render(checkpoint_path, scenes=SCENES, per_scene=3, seed=1234, device=None):
     model.load_state_dict(checkpoint['model_state'])
     codec = load_tokenizer(codec_path, device)
     meta = checkpoint['conditions_metadata']; fields = meta['condition_fields']; names = meta['condition_names']
+    if scenes is None:
+        scenes = SCENES + [s for s in EXTRA_SCENES if all(v in names[f] for f, v in zip(fields, s))]
     rows = [[names[f].index(v) for f, v in zip(fields, scene)] for scene in scenes]
     conditions = torch.tensor([row for row in rows for _ in range(per_scene)], device=device)
     torch.manual_seed(seed)   # same noise every epoch, so sheets are comparable over time
