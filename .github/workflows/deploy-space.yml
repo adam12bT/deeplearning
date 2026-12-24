@@ -1,0 +1,52 @@
+name: Deploy Space
+run-name: Deploy ${{ github.event.workflow_run.head_sha || github.sha }} to the Space
+
+# Every push to main whose CI passes updates the whole app on the Hugging Face
+# Space. This ships code only: which MODEL is live is still chosen by hand on
+# /admin (deployments/active.json), so a code deploy never changes the model.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-space
+  cancel-in-progress: false
+
+env:
+  SPACE: adamnouassida5/assistance
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'huggingface-hub>=0.33,<2' 'httpx>=0.28,<1'
+      - name: Check the token
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::Add the repository secret HF_TOKEN (a Hugging Face write token) to deploy the Space."
+            exit 1
+          fi
+      - name: Upload the app
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python deployment/prepare_docker_space.py --upload --space "$SPACE" --replace
+      - name: Wait for the build and test the live app
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python deployment/check_space.py --space "$SPACE" --timeout 2400

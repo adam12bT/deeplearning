@@ -15,7 +15,17 @@ reset loses nothing. The model comes from the release in
 `models/registry.json`, or from `deployments/active.json` in the release repo
 once something has been deployed from the admin page.
 
-## Upload
+## Automatic deploy (CI/CD)
+
+Every push to `main` runs CI; when it passes, `.github/workflows/deploy-space.yml`
+uploads the app to `adamnouassida5/assistance`, waits for the build, and tests the
+live app (health, `/`, `/admin`, one generated image). A failed build or test turns
+the run red. Run it by hand from the Actions tab ("Deploy Space" → Run workflow).
+It needs the GitHub repository secret `HF_TOKEN` (Hugging Face write token).
+
+Code deploys never change the live model: that is still chosen by hand on /admin.
+
+## Upload by hand
 
 ```
 python deployment/prepare_docker_space.py                                   # assemble build/docker_space
