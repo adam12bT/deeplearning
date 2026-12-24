@@ -60,4 +60,9 @@ function App(){
   </div>;
 }
 
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
+// /admin is a separate bundle: the public page never downloads admin code.
+const Admin = React.lazy(()=>import('./admin/Admin'));
+const isAdmin = window.location.pathname==='/admin' || window.location.pathname.startsWith('/admin/');
+createRoot(document.getElementById('root')!).render(<React.StrictMode>
+  {isAdmin ? <React.Suspense fallback={null}><Admin/></React.Suspense> : <App/>}
+</React.StrictMode>);
