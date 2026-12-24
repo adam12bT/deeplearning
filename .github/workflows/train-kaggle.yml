@@ -1,0 +1,70 @@
+name: Train on Kaggle
+# Started by the admin page (or by hand). Only pushes a kernel to Kaggle;
+# no training happens on the GitHub runner.
+run-name: Train ${{ inputs.run_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id (run-YYYYMMDD-HHMMSS-xxxxxx)
+        required: true
+      per_combination:
+        description: Images per combination (multiple of 8)
+        required: true
+        default: '32'
+      epochs:
+        required: true
+        default: '30'
+      batch_size:
+        required: true
+        default: '16'
+      model_size:
+        description: small or large
+        required: true
+        default: large
+      seed:
+        required: true
+        default: '26431'
+      resume:
+        description: Resume an existing run id
+        required: true
+        default: 'false'
+permissions:
+  contents: read
+concurrency:
+  group: kaggle-training
+  cancel-in-progress: false
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install 'kaggle>=2.2,<3'
+      - name: Kaggle credentials (from the KAGGLE_API_TOKEN secret, never printed)
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          test -n "$KAGGLE_API_TOKEN" || { echo "Missing repository secret KAGGLE_API_TOKEN"; exit 1; }
+          mkdir -p ~/.kaggle
+          printf '%s' "$KAGGLE_API_TOKEN" > ~/.kaggle/access_token
+          chmod 600 ~/.kaggle/access_token
+      - name: Push the training kernel
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          PER_COMBINATION: ${{ inputs.per_combination }}
+          EPOCHS: ${{ inputs.epochs }}
+          BATCH_SIZE: ${{ inputs.batch_size }}
+          MODEL_SIZE: ${{ inputs.model_size }}
+          SEED: ${{ inputs.seed }}
+          RESUME: ${{ inputs.resume }}
+        run: >
+          python -m mlops.kaggle.launch --run-id "$RUN_ID" --commit "$GITHUB_SHA"
+          --per-combination "$PER_COMBINATION" --epochs "$EPOCHS" --batch-size "$BATCH_SIZE"
+          --model-size "$MODEL_SIZE" --seed "$SEED" --resume "$RESUME"
+      - name: Remove credentials
+        if: always()
+        run: rm -f ~/.kaggle/access_token

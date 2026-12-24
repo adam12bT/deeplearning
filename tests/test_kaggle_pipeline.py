@@ -264,3 +264,37 @@ class KernelTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LaunchTests(unittest.TestCase):
+    def setUp(self):
+        from mlops.kaggle.launch import launch
+        self.launch = launch; self.config = load_config(); self.calls = []
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+
+    def runner(self, status, push='Kernel version 7 successfully pushed.'):
+        def run(*arguments):
+            self.calls.append(arguments)
+            if arguments[1] == 'status': return status
+            return (0, push)
+        return run
+
+    def test_refuses_while_a_run_is_active(self):
+        for word in ('RUNNING', 'QUEUED'):
+            with self.subTest(word=word), self.assertRaisesRegex(SystemExit, 'only one training run'):
+                self.launch(request().validate(), self.config, Path(self.tmp.name),
+                            self.runner((0, f'x has status "KernelWorkerStatus.{word}"')))
+        self.assertFalse([c for c in self.calls if c[1] == 'push'])
+
+    def test_pushes_on_t4_with_secrets_dataset_when_idle(self):
+        self.launch(request().validate(), self.config, Path(self.tmp.name),
+                    self.runner((0, 'x has status "KernelWorkerStatus.COMPLETE"')))
+        push = [c for c in self.calls if c[1] == 'push'][0]
+        self.assertIn('NvidiaTeslaT4', push)
+        metadata = json.loads((Path(self.tmp.name) / 'kernel-metadata.json').read_text())
+        self.assertEqual(metadata['dataset_sources'], ['adambouacida/pixel-train-secrets'])
+
+    def test_failed_push_is_reported(self):
+        with self.assertRaisesRegex(SystemExit, 'push failed'):
+            self.launch(request().validate(), self.config, Path(self.tmp.name),
+                        self.runner((1, '404 not found'), push='Forbidden'))
