@@ -221,6 +221,10 @@ class KernelTests(unittest.TestCase):
             metadata = json.loads((out / 'kernel-metadata.json').read_text())
             self.assertEqual(metadata['id'], 'someone/pixel-landscape-train')
             self.assertTrue(metadata['is_private'] and metadata['enable_gpu'] and metadata['enable_internet'])
+            self.assertEqual(metadata['dataset_sources'], [])
+            out = build(request().validate(), 'someone', tmp, secrets_dataset='someone/pixel-train-secrets')
+            metadata = json.loads((out / 'kernel-metadata.json').read_text())
+            self.assertEqual(metadata['dataset_sources'], ['someone/pixel-train-secrets'])
 
 
 if __name__ == '__main__':

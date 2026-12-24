@@ -17,14 +17,25 @@ OUTPUT = Path('/kaggle/working')          # small files kept as notebook output
 
 
 def secret(name, required=True):
+    """Kaggle Secrets first; then a file named after the secret (lowercase) in an
+    attached private Kaggle dataset, because API-started runs may not get Secrets."""
+    value, reason = None, ''
     try:
         from kaggle_secrets import UserSecretsClient
         value = UserSecretsClient().get_secret(name)
-    except Exception:
-        value = None
+    except Exception as error:
+        reason = type(error).__name__   # the type only: messages could echo values
+    if not value:
+        for path in sorted(Path('/kaggle/input').rglob(name.lower())):
+            if path.is_file():
+                value = path.read_text().strip()
+                print(f'{name}: read from attached private dataset', flush=True)
+                break
+    elif value:
+        print(f'{name}: read from Kaggle Secrets', flush=True)
     if required and not value:
-        raise SystemExit(f'Kaggle secret {name} is missing. Open this notebook on Kaggle, '
-                         f'Add-ons > Secrets, attach {name}, then start the run again.')
+        raise SystemExit(f'{name} not found (Kaggle Secrets: {reason or "empty"}; no {name.lower()} file in '
+                         f'an attached dataset). See docs/kaggle.md for how to provide it.')
     return value
 
 
