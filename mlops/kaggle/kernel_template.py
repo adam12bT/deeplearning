@@ -60,7 +60,24 @@ def run(arguments, cwd=None):
     subprocess.run(arguments, cwd=cwd, check=True)
 
 
+def check_network():
+    """Print which services this session can reach; no secrets are involved."""
+    import urllib.request
+    reachable = {}
+    for name, url in (('github', 'https://github.com'), ('huggingface', 'https://huggingface.co'),
+                      ('kaggle', 'https://www.kaggle.com')):
+        try:
+            urllib.request.urlopen(url, timeout=10).close(); reachable[name] = 'ok'
+        except Exception as error:
+            reachable[name] = type(error).__name__
+    print('Network check:', reachable, flush=True)
+    if 'ok' not in reachable.values():
+        raise SystemExit('This Kaggle session has no internet. Open the notebook on Kaggle, '
+                         'Settings > Internet: On (needs a phone-verified account), then start the run again.')
+
+
 def main():
+    check_network()
     token = secret('HF_TOKEN')
     environment = dict(os.environ, HF_TOKEN=token, PYTHONUNBUFFERED='1')
     for name in ('MLFLOW_TRACKING_URI', 'MLFLOW_TRACKING_USERNAME', 'MLFLOW_TRACKING_PASSWORD'):
