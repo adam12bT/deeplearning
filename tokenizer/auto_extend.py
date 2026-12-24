@@ -3,10 +3,12 @@
 A pixel-patch tokenizer stores 2x2 RGB patches; encoding picks the nearest one.
 New biomes bring colours and patterns it never stored (snow whites, ice blues),
 which then come out wrong however well the model trains. This step measures, per
-label combination, the share of pixels the tokenizer cannot reproduce. When the
-worst combination is above the limit, it appends new patches learned from the
-TRAIN split only (never validation or the fixed test set). Existing codes keep
-their meaning, so old scenes encode exactly as before.
+label combination, the share of pixels the tokenizer cannot reproduce within a
+small tolerance. The tokenizer is lossy by design, so the yardstick is the scenes it
+was built for (the reference labels): a combination needs help when it is worse than
+the worst reference scene by more than the margin. New patches are then learned from
+those combinations only, from the TRAIN split (never validation or the fixed test
+set). Existing codes keep their meaning; an old patch can only find a closer match.
 
     python -m tokenizer.auto_extend --manifest dataset/manifest.json --root dataset \
         --tokenizer work/tokenizer_base.pt --out work/tokenizer.pt --report work/run/tokenizer_check.json
@@ -108,8 +110,16 @@ def train_patches(manifest, root, per_combination, seed):
 def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def reference_rows(rows, reference_labels):
+    """Combinations made only of values the base tokenizer was built for."""
+    if not reference_labels: return []
+    fields = list(reference_labels)
+    return [r for r in rows if all(v in reference_labels[f] for f, v in zip(fields, r['combination'].split('/')))]
+
+
 def run(manifest, root, tokenizer, out, report, max_bad_fraction=0.02, tolerance=4, per_combination=16,
-        extend_tokens=1024, max_vocab=4096, seed=731301, allow_extend=True, device=None):
+        extend_tokens=1024, max_vocab=4096, seed=731301, allow_extend=True, device=None,
+        reference_labels=None, margin=1.25):
     device = torch.device(device or ('cuda' if torch.cuda.is_available() else 'cpu'))
     checkpoint = torch.load(tokenizer, map_location='cpu', weights_only=False)
     if checkpoint.get('model_type') != 'pixel_patch_v1':
@@ -118,16 +128,22 @@ def run(manifest, root, tokenizer, out, report, max_bad_fraction=0.02, tolerance
     groups, used = train_patches(manifest, root, per_combination, seed)
     groups = {k: v.to(device) for k, v in groups.items()}
     before = coverage(groups, codebook, tolerance)
-    print(f'Tokenizer check: {len(codebook)} codes; worst combination {before["worst"]:.2%} bad pixels '
-          f'({before["combinations"][0]["combination"]}); limit {max_bad_fraction:.2%}', flush=True)
-    result = dict(base_sha256=sha(tokenizer), base_vocab=len(codebook), limit=max_bad_fraction,
+    reference = reference_rows(before['combinations'], reference_labels)
+    baseline = max((r['bad_pixel_fraction'] for r in reference), default=None)
+    # The base tokenizer is fine for the scenes it was built for; others must come close to them.
+    limit = max(max_bad_fraction, baseline * margin) if baseline is not None else max_bad_fraction
+    print(f'Tokenizer check: {len(codebook)} codes; worst combination {before["worst"]:.2%} unreproduced pixels '
+          f'({before["combinations"][0]["combination"]}); reference scenes up to '
+          f'{"n/a" if baseline is None else f"{baseline:.2%}"}; limit {limit:.2%}', flush=True)
+    result = dict(base_sha256=sha(tokenizer), base_vocab=len(codebook), limit=limit, floor=max_bad_fraction,
+                  margin=margin, baseline=baseline, reference_combinations=len(reference),
                   tolerance=tolerance, before=before, extended=False, added_tokens=0)
-    needed = before['worst'] > max_bad_fraction
+    needed = before['worst'] > limit
     if needed and allow_extend:
         room = min(extend_tokens, max_vocab - len(codebook))
         if room <= 0: raise SystemExit(f'Tokenizer already has {len(codebook)} codes; max_vocab is {max_vocab}')
-        # Fit on the combinations that need it, so well-covered scenes do not take the new codes.
-        poor = [r['combination'] for r in before['combinations'] if r['bad_pixel_fraction'] > max_bad_fraction / 2]
+        # Fit only on the combinations over the limit, so the new codes go where they are needed.
+        poor = [r['combination'] for r in before['combinations'] if r['bad_pixel_fraction'] > limit]
         book, added = extend_codebook(codebook, torch.cat([groups[k] for k in poor]), room, tolerance, seed)
         after = coverage(groups, book, tolerance)
         print(f'Extended by {added} codes to {len(book)}; worst combination now {after["worst"]:.2%}', flush=True)
@@ -139,12 +155,13 @@ def run(manifest, root, tokenizer, out, report, max_bad_fraction=0.02, tolerance
                                  validation_used=False, test_used=False,
                                  manifest_sha256=sha(manifest))), out)
         result.update(extended=True, added_tokens=added, after=after,
-                      warning=None if after['worst'] <= max_bad_fraction else
-                      f'Still {after["worst"]:.2%} bad pixels after extending; raise extend_tokens or check the images')
+                      warning=None if after['worst'] <= limit else
+                      f'Still {after["worst"]:.2%} unreproduced pixels after extending (limit {limit:.2%}); '
+                      'raise extend_tokens or check the images')
     else:
         if Path(out).resolve() != Path(tokenizer).resolve(): shutil.copy2(tokenizer, out)
         if needed:
-            result['warning'] = f'{before["worst"]:.2%} bad pixels but extending is turned off'
+            result['warning'] = f'{before["worst"]:.2%} unreproduced pixels (limit {limit:.2%}) but extending is turned off'
     result.update(sha256=sha(out), vocab_size=len(torch.load(out, map_location='cpu', weights_only=False)['codebook']))
     Path(report).parent.mkdir(parents=True, exist_ok=True)
     Path(report).write_text(json.dumps(result, indent=2))
@@ -157,7 +174,9 @@ def main():
     p.add_argument('--manifest', required=True); p.add_argument('--root', required=True)
     p.add_argument('--tokenizer', required=True); p.add_argument('--out', required=True)
     p.add_argument('--report', required=True)
-    p.add_argument('--max-bad-fraction', type=float, default=0.02)
+    p.add_argument('--max-bad-fraction', type=float, default=0.02, help='Lowest limit, used without reference scenes')
+    p.add_argument('--reference-labels', help='JSON {field: [values]} the base tokenizer was built for')
+    p.add_argument('--margin', type=float, default=1.25, help='Allowed factor over the worst reference scene')
     p.add_argument('--tolerance', type=int, default=4, help='Allowed channel difference, out of 255')
     p.add_argument('--per-combination', type=int, default=16)
     p.add_argument('--extend-tokens', type=int, default=1024)
@@ -166,7 +185,8 @@ def main():
     p.add_argument('--no-extend', action='store_true')
     a = p.parse_args()
     run(a.manifest, a.root, a.tokenizer, a.out, a.report, a.max_bad_fraction, a.tolerance, a.per_combination,
-        a.extend_tokens, a.max_vocab, a.seed, allow_extend=not a.no_extend)
+        a.extend_tokens, a.max_vocab, a.seed, allow_extend=not a.no_extend,
+        reference_labels=json.loads(a.reference_labels) if a.reference_labels else None, margin=a.margin)
 
 
 if __name__ == '__main__':

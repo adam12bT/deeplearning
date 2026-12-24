@@ -97,6 +97,23 @@ class RunTests(unittest.TestCase):
         off = self.run_check(groups(**{'night/mountains/snow': [SNOW]}), allow_extend=False)
         self.assertFalse(off['extended']); self.assertIn('turned off', off['warning'])
 
+    def test_limit_follows_the_original_scenes_and_codes_go_where_needed(self):
+        # As on Kaggle: the base tokenizer is lossy even on the scenes it was built for.
+        reference = dict(sky=['day'], landform=['plains'], ground=['grass'], water=['none'], objects=['none'])
+        off_grass = solid(101, 146, 86)                                  # not reproducible within 4/255
+        data = {'day/plains/grass/none/none': torch.stack([GRASS] * 80 + [off_grass] * 20),   # 20% (reference)
+                'day/plains/marsh/none/none': torch.stack([GRASS] * 50 + [SNOW] * 50)}        # 50% (new)
+        result = self.run_check(data, reference_labels=reference)
+        self.assertAlmostEqual(result['baseline'], 0.2, places=5); self.assertAlmostEqual(result['limit'], 0.25, places=5)
+        self.assertTrue(result['extended']); self.assertIsNone(result['warning'])
+        book = torch.load(self.tmp / 'out.pt', weights_only=False)['codebook']
+        added = {tuple((row * 255).round().int().tolist()) for row in book[3:]}
+        self.assertIn(tuple((SNOW * 255).round().int().tolist()), added)
+        self.assertNotIn(tuple((off_grass * 255).round().int().tolist()), added)    # old scenes take no codes
+        # Lossy original scenes alone never trigger an extension.
+        calm = self.run_check({'day/plains/grass/none/none': data['day/plains/grass/none/none']}, reference_labels=reference)
+        self.assertFalse(calm['extended']); self.assertIsNone(calm.get('warning'))
+
     def test_full_vocabulary_is_an_error(self):
         with self.assertRaises(SystemExit):
             self.run_check(groups(**{'night/mountains/snow': [SNOW]}), max_vocab=3)

@@ -5,6 +5,7 @@
   "tokenizer_auto": {
     "enabled": true,
     "max_bad_pixel_fraction": 0.02,
+    "margin": 1.25,
     "pixel_tolerance": 4,
     "sample_per_combination": 16,
     "extend_tokens": 1024,

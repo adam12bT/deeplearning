@@ -204,7 +204,10 @@ class Pipeline:
                      '--tolerance', str(auto.get('pixel_tolerance', 4)),
                      '--per-combination', str(auto.get('sample_per_combination', 16)),
                      '--extend-tokens', str(auto.get('extend_tokens', 1024)),
-                     '--max-vocab', str(auto.get('max_vocab', 4096)), '--seed', str(auto.get('seed', 731301))]
+                     '--max-vocab', str(auto.get('max_vocab', 4096)), '--seed', str(auto.get('seed', 731301)),
+                     '--margin', str(auto.get('margin', 1.25))]
+        reference = self.config['data'].get('test_fingerprint_labels')   # the scenes the base tokenizer was built for
+        if reference: arguments += ['--reference-labels', json.dumps(reference)]
         if not auto.get('enabled', True): arguments.append('--no-extend')
         self.command('checking_tokenizer', arguments, 'tokenizer.log')
         report = json.loads((RUN / 'tokenizer_check.json').read_text())
@@ -213,6 +216,7 @@ class Pipeline:
         info.update(sha256=report['sha256'], extended=report['extended'], vocab_size=report['vocab_size'],
                     base_vocab=report['base_vocab'], added_tokens=report['added_tokens'],
                     bad_pixels_before=report['before']['worst'], bad_pixels_after=after['worst'],
+                    baseline=report.get('baseline'), limit=report.get('limit'),
                     worst_combination=after['combinations'][0]['combination'] if after['combinations'] else None,
                     warning=report.get('warning'))
         if info['extended']:

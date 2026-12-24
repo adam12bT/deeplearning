@@ -154,9 +154,10 @@ const pct1 = (x?:number)=> x==null ? '—' : `${(x*100).toFixed(1)}%`;
 function TokenizerNote({t}:{t?:Run['tokenizer']}){
   if(!t || t.vocab_size==null) return null;
   if(t.warning) return <div className="notice error" role="alert"><strong>Tokenizer:</strong> {t.warning}</div>;
+  const ref = t.baseline!=null ? ` Original scenes: up to ${pct1(t.baseline)}.` : '';
   return <p className="muted small">{t.extended
-    ? `Tokenizer extended automatically: ${t.base_vocab} → ${t.vocab_size} codes (+${t.added_tokens}). Pixels it could not reproduce: ${pct1(t.bad_pixels_before)} → ${pct1(t.bad_pixels_after)} in the worst scene (${t.worst_combination}).`
-    : `Tokenizer covers this data: ${t.vocab_size} codes, worst scene ${pct1(t.bad_pixels_after)} unreproduced pixels; no extension needed.`}</p>;
+    ? `Tokenizer extended automatically: ${t.base_vocab} → ${t.vocab_size} codes (+${t.added_tokens}). Pixels it could not reproduce: ${pct1(t.bad_pixels_before)} → ${pct1(t.bad_pixels_after)} in the worst scene (${t.worst_combination}).${ref}`
+    : `Tokenizer covers this data: ${t.vocab_size} codes, worst scene ${pct1(t.bad_pixels_after)} unreproduced pixels; no extension needed.${ref}`}</p>;
 }
 
 function Deployments({overview, ask}:{overview:Overview; ask:(c:Confirm)=>void}){

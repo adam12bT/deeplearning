@@ -5,7 +5,7 @@ import {fakeApi} from './fake';
 export type Settings = {per_combination:number; epochs:number; batch_size:number; model_size:string; seed:number};
 export type Epoch = {epoch:number; train_loss:number; val_loss:number; seconds:number; lr?:number};
 export type Tokenizer = {release?:string; sha256?:string; extended?:boolean; vocab_size?:number; base_vocab?:number;
-  added_tokens?:number; bad_pixels_before?:number; bad_pixels_after?:number; worst_combination?:string|null; warning?:string|null};
+  added_tokens?:number; bad_pixels_before?:number; bad_pixels_after?:number; baseline?:number|null; limit?:number|null; worst_combination?:string|null; warning?:string|null};
 export type RunState = 'queued'|'running'|'finished'|'failed';
 export type Run = {
   run_id:string; state:RunState; reason:string|null; stalled:boolean; stage:string|null;
