@@ -8,6 +8,12 @@ from pathlib import Path
 from PIL import Image
 
 
+def test_fingerprint(hashes):
+    """Identity of the test split: filenames plus pixel content, order independent."""
+    rows=sorted([name,digest] for digest,(name,split) in hashes.items() if split=='test')
+    return hashlib.sha256(json.dumps(rows,separators=(',',':')).encode()).hexdigest()
+
+
 def validate(root,write_report=True):
     root=Path(root).resolve()
     schema=json.loads((root/'schema.json').read_text())
@@ -56,8 +62,19 @@ def validate(root,write_report=True):
         expected=1
         for values in names.values(): expected*=len(values)
         assert len(combinations)==expected
-    assert set(combinations.values())=={schema['per_combination']}
-    assert len(entries)==expected*schema['per_combination']
+    fixed=schema.get('fixed_test_per_combination',0)
+    if fixed:
+        # Fixed scheme: every combination has exactly `fixed` test images;
+        # non-reserved combinations add per_combination train/validation images.
+        test_counts=Counter(tuple(e[f] for f in fields) for e in entries if e['split']=='test')
+        for combination,count in combinations.items():
+            labels=dict(zip(fields,combination))
+            held=any(all(labels[k]==v for k,v in rule.items()) for rule in schema['heldout_rules'])
+            assert test_counts[combination]==fixed, f'Fixed test count changed: {combination}'
+            assert count==fixed+(0 if held else schema['per_combination']), f'Unexpected image count: {combination}'
+    else:
+        assert set(combinations.values())=={schema['per_combination']}
+        assert len(entries)==expected*schema['per_combination']
     actual={p.resolve() for split in ('train','val','test') for p in (root/split).rglob('*.png')}
     assert actual==all_paths, 'Manifest/file mismatch'
     for split in ('train','val'):
@@ -66,7 +83,8 @@ def validate(root,write_report=True):
     result={'passed':True,'schema_version':2,'images':len(entries),'unique_pixel_hashes':len(hashes),
             'combinations':len(combinations),'splits':dict(splits),'heldout_images':dict(heldout),
             'feature_counts':feature_counts,'objects':dict(objects),
-            'manifest_sha256':hashlib.sha256((root/'manifest.json').read_bytes()).hexdigest()}
+            'manifest_sha256':hashlib.sha256((root/'manifest.json').read_bytes()).hexdigest(),
+            'test_fingerprint':test_fingerprint(hashes)}
     if write_report:
         (root/'validation.json').write_text(json.dumps(result,indent=2))
     return result
@@ -74,5 +92,9 @@ def validate(root,write_report=True):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('root',nargs='?',default='dataset')
-    result=validate(parser.parse_args().root)
+    parser.add_argument('--expect-test-fingerprint',help='Fail unless the test split is exactly this pinned set')
+    args=parser.parse_args()
+    result=validate(args.root)
+    if args.expect_test_fingerprint and result['test_fingerprint']!=args.expect_test_fingerprint:
+        raise SystemExit('Test set differs from the pinned fixed test set')
     print(json.dumps({k:v for k,v in result.items() if k!='feature_counts'},indent=2))

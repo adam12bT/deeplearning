@@ -1,0 +1,307 @@
+"""Full training run inside a Kaggle session, from a fresh clone of the repo.
+
+generate data -> validate (fixed test set) -> download pinned tokenizer ->
+extract tokens -> train -> preview samples. After every epoch the checkpoint,
+history and status are uploaded to the private Hugging Face run repo, so a
+session that dies can be resumed with the same run id.
+
+Run from the repository root:  python -m mlops.kaggle.pipeline --request request.json
+Needs HF_TOKEN in the environment. It never prints secrets.
+"""
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from mlops.checkpoint_store import CheckpointStore
+from mlops.run_request import RunRequest, load_config
+
+# Relative paths on purpose: the tokens and checkpoints record them, and a
+# resumed session must produce identical identities to continue training.
+DATASET = 'dataset'
+WORK = Path('work')
+TOKENIZER = WORK / 'tokenizer.pt'
+TOKENS = WORK / 'tokens'
+CHECKPOINTS = WORK / 'checkpoints'
+RUN = WORK / 'run'
+SAMPLE_SCENES = [('day', 'mountains', 'grass', 'river', 'trees'),
+                 ('sunset', 'volcano', 'rock', 'lake', 'none'),
+                 ('night', 'plains', 'grass', 'lake', 'settlement')]
+SECRET_NAMES = ('HF_TOKEN', 'MLFLOW_TRACKING_PASSWORD', 'MLFLOW_TRACKING_TOKEN')
+
+
+def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
+def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def scrub(text):
+    for name in SECRET_NAMES:
+        value = os.environ.get(name)
+        if value: text = text.replace(value, '***')
+    return text
+
+
+class StageError(RuntimeError):
+    def __init__(self, stage, message, log_tail=''):
+        super().__init__(message); self.stage = stage; self.log_tail = log_tail
+
+
+class Pipeline:
+    def __init__(self, request, config, store, require_gpu=True, python=sys.executable):
+        self.request = request; self.config = config; self.store = store
+        self.require_gpu = require_gpu; self.python = python
+        self.state = dict(run_id=request.run_id, state='starting', stage='preflight', epoch=0,
+                          max_epochs=request.epochs, started_utc=now(), updated_utc=now(),
+                          error=None, checkpoint_sync=None)
+        self._lock = threading.Lock()
+        self.synced_epoch = 0   # last epoch whose weights reached Hugging Face
+
+    # ---------- status ----------
+    def status(self, stage, state='running', **extra):
+        with self._lock:
+            self.state.update(stage=stage, state=state, updated_utc=now(), **extra)
+            RUN.mkdir(parents=True, exist_ok=True)
+            (RUN / 'pipeline.json').write_text(json.dumps(self.state, indent=2))
+        print(f'[pipeline] {state}: {stage}', flush=True)
+
+    def sync(self, message, weights=False):
+        files = {'pipeline.json': RUN / 'pipeline.json', 'run_config.json': RUN / 'run_config.json',
+                 'history.json': RUN / 'history.json', 'status.json': RUN / 'status.json',
+                 'validation.json': RUN / 'validation.json'}
+        if weights:
+            files.update({'last.pt': CHECKPOINTS / 'last.pt', 'best.pt': CHECKPOINTS / 'best.pt'})
+        self.store.upload(self.request.run_id, files, message)
+
+    # ---------- steps ----------
+    def command(self, stage, arguments, log_name):
+        """Run a step, mirroring output to the Kaggle log and a file."""
+        log_path = RUN / log_name
+        with log_path.open('a', encoding='utf-8') as log:
+            process = subprocess.Popen([self.python, '-u', *arguments], cwd=ROOT, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
+            for line in process.stdout:
+                line = scrub(line); log.write(line); log.flush(); print(line, end='', flush=True)
+            code = process.wait()
+        if code:
+            tail = ''.join(log_path.read_text(encoding='utf-8').splitlines(True)[-30:])
+            raise StageError(stage, f'{stage} exited with code {code}', tail)
+
+    def preflight(self):
+        import torch
+        self.status('preflight')
+        if self.require_gpu and not torch.cuda.is_available():
+            raise StageError('preflight', 'No GPU in this Kaggle session. Enable a GPU accelerator for the kernel.')
+        commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        if commit != self.request.git_commit:
+            raise StageError('preflight', f'Checked-out commit {commit[:12]} differs from the requested {self.request.git_commit[:12]}')
+        return dict(gpu=torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu',
+                    torch=torch.__version__, python=platform.python_version())
+
+    def write_config(self, environment, prior):
+        data = self.config['data']
+        record = dict(run_id=self.request.run_id, settings=self.request.to_dict(),
+                      model=self.request.model(self.config), git_commit=self.request.git_commit,
+                      data=dict(generator=data['generator'], generator_seed=data['generator_seed'],
+                                per_combination=self.request.per_combination,
+                                fixed_test_per_combination=data['fixed_test_per_combination']),
+                      tokenizer_release=self.config['tokenizer_release'], environment=environment,
+                      kaggle=dict(kernel_run_type=os.environ.get('KAGGLE_KERNEL_RUN_TYPE')),
+                      created_utc=now(), sessions=[])
+        if prior:
+            # Resuming: everything that defines the run must be unchanged; only epochs may grow.
+            # A later commit may resume (e.g. after a bug fix); each session records its commit.
+            fixed = lambda r: {**r['settings'], 'epochs': None, 'resume': None, 'git_commit': None}
+            if fixed(prior) != fixed(record) or prior['data'] != record['data'] or prior['model'] != record['model']:
+                raise StageError('preflight', 'Resume settings differ from the original run')
+            if self.request.epochs < prior['settings']['epochs']:
+                raise StageError('preflight', 'Resume cannot lower the epoch count')
+            record = dict(prior, settings=self.request.to_dict(), environment=environment)
+        record['sessions'] = record.get('sessions', []) + [dict(started_utc=now(), git_commit=self.request.git_commit,
+                                                                gpu=environment['gpu'])]
+        (RUN / 'run_config.json').write_text(json.dumps(record, indent=2))
+        return record
+
+    def build_data(self):
+        data = self.config['data']
+        self.status('generating_data')
+        if Path(DATASET).exists(): shutil.rmtree(DATASET)
+        self.command('generating_data', ['-m', 'datasets.generate_compositional', '--output-dir', DATASET,
+                     '--per-combination', str(self.request.per_combination), '--seed', str(data['generator_seed']),
+                     '--fixed-test-per-combination', str(data['fixed_test_per_combination'])], 'data.log')
+        self.status('validating_data')
+        from datasets.validate_compositional import validate
+        try:
+            result = validate(ROOT / DATASET)
+        except AssertionError as error:
+            raise StageError('validating_data', f'Dataset validation failed: {error}') from None
+        shutil.copy2(ROOT / DATASET / 'validation.json', RUN / 'validation.json')
+        pinned = data.get('test_fingerprint')
+        if pinned and result['test_fingerprint'] != pinned:
+            raise StageError('validating_data', 'The fixed test set differs from the pinned one in configs/training.json')
+        return dict(manifest_sha256=result['manifest_sha256'], test_fingerprint=result['test_fingerprint'],
+                    test_pinned=bool(pinned), images=result['images'], splits=result['splits'])
+
+    def fetch_tokenizer(self):
+        self.status('downloading_tokenizer')
+        registry = json.loads((ROOT / 'models/registry.json').read_text())
+        release = registry['releases'][self.config['tokenizer_release']]
+        remote = release['remote']
+        if len(remote['revision']) != 40: raise StageError('downloading_tokenizer', 'Registry revision must be a full SHA')
+        from huggingface_hub import hf_hub_download
+        path = hf_hub_download(remote['repo_id'], f"{remote['path']}/tokenizer.pt", revision=remote['revision'],
+                               repo_type='model', token=os.environ.get('HF_TOKEN'))
+        WORK.mkdir(exist_ok=True); shutil.copy2(path, TOKENIZER)
+        digest = sha(TOKENIZER)
+        if digest != release['tokenizer_sha256'] or digest != release['files']['tokenizer.pt']:
+            raise StageError('downloading_tokenizer', 'Downloaded tokenizer does not match the registry checksum')
+        return dict(release=self.config['tokenizer_release'], repo_id=remote['repo_id'],
+                    revision=remote['revision'], sha256=digest)
+
+    def extract(self):
+        self.status('extracting_tokens')
+        if TOKENS.exists(): shutil.rmtree(TOKENS)
+        self.command('extracting_tokens', ['training/extract_tokens.py', '--manifest', f'{DATASET}/manifest.json',
+                     '--search-root', DATASET, '--checkpoint', TOKENIZER.as_posix(),
+                     '--output-dir', TOKENS.as_posix(), '--batch-size', '64'], 'tokens.log')
+
+    def restore(self):
+        """Bring back the checkpoint of an earlier session of this run."""
+        CHECKPOINTS.mkdir(parents=True, exist_ok=True)
+        scratch = WORK / 'download'
+        for name, target in (('last.pt', CHECKPOINTS / 'last.pt'), ('best.pt', CHECKPOINTS / 'best.pt'),
+                             ('history.json', RUN / 'history.json')):
+            path = self.store.download(self.request.run_id, name, scratch)
+            if path is None and name == 'last.pt':
+                raise StageError('preflight', 'This run has no saved checkpoint to resume from')
+            if path: shutil.copy2(path, target)
+        return len(json.loads((RUN / 'history.json').read_text())) if (RUN / 'history.json').exists() else 0
+
+    def train(self):
+        model = self.request.model(self.config)
+        arguments = ['training/train_compositional.py', '--tokens-dir', TOKENS.as_posix(),
+                     '--out-dir', CHECKPOINTS.as_posix(), '--run-dir', RUN.as_posix(),
+                     '--epochs', str(self.request.epochs), '--batch-size', str(self.request.batch_size),
+                     '--lr', str(self.request.lr), '--patience', str(self.request.patience),
+                     '--seed', str(self.request.seed), '--n-layer', str(model['n_layer']),
+                     '--n-head', str(model['n_head']), '--n-embd', str(model['n_embd'])]
+        if self.request.resume: arguments += ['--resume', (CHECKPOINTS / 'last.pt').as_posix()]
+        self.status('training')
+        stop = threading.Event()
+        watcher = threading.Thread(target=self.watch_epochs, args=(stop,), daemon=True)
+        watcher.start()
+        try:
+            self.command('training', arguments, 'train.log')
+        finally:
+            stop.set(); watcher.join()
+        self.sync_epoch(final=True)
+
+    def watch_epochs(self, stop, interval=10):
+        while not stop.wait(interval):
+            self.sync_epoch()
+
+    def sync_epoch(self, final=False):
+        """Upload weights once per completed epoch; never stops training on failure."""
+        history_path = RUN / 'history.json'
+        try:
+            history = json.loads(history_path.read_text()) if history_path.exists() else []
+        except ValueError:
+            return  # half-written; next tick
+        done = len(history)
+        if not final and done <= self.synced_epoch: return  # failed uploads retry next tick
+        last = history[-1] if history else {}
+        self.status('training', epoch=done, last_epoch=last)
+        try:
+            self.sync(f'{self.request.run_id}: epoch {done}', weights=True)
+            self.synced_epoch = done
+            self.status('training', checkpoint_sync=dict(epoch=done, utc=now(), ok=True))
+        except Exception as error:
+            self.status('training', checkpoint_sync=dict(epoch=done, utc=now(), ok=False,
+                                                         error=scrub(f'{type(error).__name__}: {error}')[:300]))
+            if final: raise StageError('training', 'Could not save the final checkpoint to Hugging Face') from None
+
+    def sample(self):
+        self.status('sampling')
+        out = WORK / 'samples'
+        for scene in SAMPLE_SCENES:
+            arguments = ['generate_compositional.py', '--checkpoint', (CHECKPOINTS / 'best.pt').as_posix(),
+                         '--out-dir', out.as_posix(), '--num-images', '4']
+            for field, value in zip(('sky', 'landform', 'ground', 'water', 'objects'), scene):
+                arguments += ['--' + field, value]
+            self.command('sampling', arguments, 'samples.log')
+        files = {f'samples/{grid.parent.name}.png': grid for grid in out.rglob('*_grid.png')}
+        self.store.upload(self.request.run_id, files, f'{self.request.run_id}: preview samples')
+        return sorted(files)
+
+    # ---------- whole run ----------
+    def run(self):
+        RUN.mkdir(parents=True, exist_ok=True)
+        try:
+            environment = self.preflight()
+            prior = None
+            if self.request.resume:
+                prior = self.store.read_json(self.request.run_id, 'run_config.json', WORK / 'download')
+                if prior is None: raise StageError('preflight', 'Unknown run id; nothing to resume')
+            record = self.write_config(environment, prior)
+            self.status('preflight'); self.sync('start' if not prior else 'resume')
+            data = self.build_data()
+            if prior and prior.get('data_version', {}).get('manifest_sha256') not in (None, data['manifest_sha256']):
+                raise StageError('validating_data', 'Regenerated data differs from the original run; cannot resume')
+            record['data_version'] = data
+            record['tokenizer'] = self.fetch_tokenizer()
+            (RUN / 'run_config.json').write_text(json.dumps(record, indent=2))
+            self.sync('data ready')
+            self.extract()
+            if self.request.resume:
+                self.state['epoch'] = self.synced_epoch = self.restore()
+            self.train()
+            trainer = json.loads((RUN / 'status.json').read_text())
+            samples = self.sample()
+            self.status('finished', state='finished', best_val_loss=trainer.get('best_val_loss'),
+                        completed_epoch=trainer.get('completed_epoch'), samples=samples,
+                        test_pinned=data['test_pinned'], finished_utc=now())
+            self.sync('finished')
+            return 0
+        except BaseException as error:
+            if isinstance(error, StageError):
+                failure = dict(stage=error.stage, message=str(error), log_tail=error.log_tail)
+            elif isinstance(error, KeyboardInterrupt):
+                failure = dict(stage=self.state['stage'], message='Interrupted (session stopped)', log_tail='')
+            else:
+                failure = dict(stage=self.state['stage'], message=scrub(f'{type(error).__name__}: {error}'),
+                               log_tail=scrub(traceback.format_exc()[-3000:]))
+            self.status(failure['stage'], state='failed', error=failure, finished_utc=now())
+            try:
+                self.sync('failed', weights=(CHECKPOINTS / 'last.pt').exists())
+            except Exception as sync_error:
+                print(f'[pipeline] could not upload failure status: {type(sync_error).__name__}', flush=True)
+            print(f"[pipeline] FAILED at {failure['stage']}: {failure['message']}", flush=True)
+            return 1
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--request', required=True, type=Path)
+    parser.add_argument('--allow-cpu', action='store_true', help='Tests only; Kaggle runs require a GPU')
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    config = load_config()
+    request = RunRequest.from_dict(json.loads(args.request.read_text()), config)
+    token = os.environ.get('HF_TOKEN')
+    if not token: raise SystemExit('HF_TOKEN is not set; attach it as a Kaggle secret')
+    store = CheckpointStore(config['checkpoint_repo'], token=token)
+    raise SystemExit(Pipeline(request, config, store, require_gpu=not args.allow_cpu).run())
+
+
+if __name__ == '__main__':
+    main()

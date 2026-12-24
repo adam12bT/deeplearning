@@ -233,6 +233,30 @@ def make_seed(labels,index,master):
     return int.from_bytes(hashlib.sha256(text.encode()).digest()[:8],'big')
 
 
+def plan_images(choices,per_combination,master,fixed_test=0):
+    """Return (labels, split, seed) for every image, without rendering.
+
+    With fixed_test, test images come from their own seed stream and count, so
+    raising per_combination only appends train/validation images: no test image
+    ever moves into training. Validation is every eighth index, so existing
+    train/validation assignments never change either.
+    """
+    rows=[]
+    for labels in choices:
+        held=reserved(labels)
+        if fixed_test:
+            rows+=[(labels,'test',make_seed(labels,i,f'fixed-test:{master}')) for i in range(fixed_test)]
+            if not held:
+                rows+=[(labels,'val' if i%8==7 else 'train',make_seed(labels,i,master)) for i in range(per_combination)]
+            continue
+        train_count=per_combination*3//4; val_count=per_combination//8
+        for index in range(per_combination):
+            split=('test' if held else 'train' if index<train_count else
+                   'val' if index<train_count+val_count else 'test')
+            rows.append((labels,split,make_seed(labels,index,master)))
+    return rows
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--output-dir',default='dataset_v2_build')
@@ -240,7 +264,10 @@ def main():
     parser.add_argument('--preview-only',action='store_true')
     parser.add_argument('--clean-edges',action='store_true')
     parser.add_argument('--seed',type=int,default=92731)
+    parser.add_argument('--fixed-test-per-combination',type=int,default=0,
+                        help='Fixed test images per combination from a separate seed stream (0 = legacy index split)')
     args=parser.parse_args()
+    if args.fixed_test_per_combination<0: raise SystemExit('--fixed-test-per-combination must be nonnegative')
     root=Path(args.output_dir)
     if root.exists() and any(root.iterdir()):
         raise SystemExit(f'Refusing to overwrite nonempty directory: {root}')
@@ -271,33 +298,29 @@ def main():
             'condition_names':FIELDS,'heldout_rules':HOLDOUTS,'seed':args.seed,
             'clean_edges':args.clean_edges,
             'per_combination':args.per_combination,'generator':'datasets/generate_compositional.py'}
+    if args.fixed_test_per_combination:
+        schema.update(fixed_test_per_combination=args.fixed_test_per_combination,split_scheme='fixed_test_v1')
     (root/'schema.json').write_text(json.dumps(schema,indent=2))
     if args.preview_only:
         print(f'Preview saved: {preview / "overview.png"}'); return
     if args.per_combination<8 or args.per_combination%8:
         raise SystemExit('--per-combination must be a positive multiple of 8, at least 8')
     manifest=[]
-    train_count=args.per_combination*3//4
-    val_count=args.per_combination//8
-    for labels in choices:
+    plan=plan_images(choices,args.per_combination,args.seed,args.fixed_test_per_combination)
+    for number,(labels,split,seed) in enumerate(plan,1):
         name='v2_'+'_'.join(labels.values())
-        for index in range(args.per_combination):
-            split=('test' if reserved(labels) else
-                   'train' if index<train_count else
-                   'val' if index<train_count+val_count else 'test')
-            seed=make_seed(labels,index,args.seed)
-            filename=f'{name}_{seed:016x}.png'
-            path=Path(split)/name/filename
-            (root/path.parent).mkdir(parents=True,exist_ok=True)
-            image=render_scene(labels,seed,clean_edges=args.clean_edges)
-            image.save(root/path,format='PNG')
-            manifest.append({'schema_version':2,'filename':filename,'path':path.as_posix(),
-                             'split':split,'mood':name,**labels,'terrain':labels['landform'],
-                             'seed':seed,'size':[64,64],'channels':3,
-                             'visible_objects':image.info['visible_objects'],
-                             'water_pixels':image.info['water_pixels'],
-                             'split_reason':'heldout_feature_rule' if reserved(labels) else 'seen_combination'})
-        if len(manifest)%1024==0: print(f'Generated {len(manifest)}/{len(choices)*args.per_combination}',flush=True)
+        filename=f'{name}_{seed:016x}.png'
+        path=Path(split)/name/filename
+        (root/path.parent).mkdir(parents=True,exist_ok=True)
+        image=render_scene(labels,seed,clean_edges=args.clean_edges)
+        image.save(root/path,format='PNG')
+        manifest.append({'schema_version':2,'filename':filename,'path':path.as_posix(),
+                         'split':split,'mood':name,**labels,'terrain':labels['landform'],
+                         'seed':seed,'size':[64,64],'channels':3,
+                         'visible_objects':image.info['visible_objects'],
+                         'water_pixels':image.info['water_pixels'],
+                         'split_reason':'heldout_feature_rule' if reserved(labels) else 'fixed_test' if split=='test' and args.fixed_test_per_combination else 'seen_combination'})
+        if number%1024==0: print(f'Generated {number}/{len(plan)}',flush=True)
     (root/'manifest.json').write_text(json.dumps(manifest,indent=2))
     print(f'Completed {len(manifest)} images in {root}',flush=True)
 
