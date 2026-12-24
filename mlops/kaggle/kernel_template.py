@@ -96,9 +96,13 @@ def main():
     request_path.write_text(json.dumps(REQUEST, indent=2))
     code = subprocess.run([sys.executable, '-u', '-m', 'mlops.kaggle.pipeline', '--request', str(request_path)],
                           cwd=repo, env=environment).returncode
-    for name in ('pipeline.json', 'run_config.json', 'history.json', 'train.log', 'data.log', 'tokens.log'):
+    for name in ('pipeline.json', 'run_config.json', 'history.json', 'validation.json', 'train.log', 'data.log', 'tokens.log', 'samples.log'):
         source = repo / 'work/run' / name
         if source.exists(): (OUTPUT / name).write_bytes(source.read_bytes())
+    samples = repo / 'work/run/samples'
+    if samples.is_dir():
+        (OUTPUT / 'samples').mkdir(exist_ok=True)
+        for image in samples.glob('*.png'): (OUTPUT / 'samples' / image.name).write_bytes(image.read_bytes())
     raise SystemExit(code)
 
 

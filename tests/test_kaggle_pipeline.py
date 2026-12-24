@@ -195,11 +195,22 @@ class PipelineTests(unittest.TestCase):
         Path('work/run').mkdir(parents=True); Path('work/checkpoints').mkdir(parents=True)
         Path('work/checkpoints/last.pt').write_bytes(b'w'); Path('work/run/history.json').write_text(
             json.dumps([dict(epoch=1, train_loss=1., val_loss=1.1, seconds=60., lr=1e-4)]))
-        good = Pipeline(request().validate(), self.config, FakeStore(), require_gpu=False)
-        good.sync_epoch()
-        self.assertIn('runs/run-20261224-120000-abc123/last.pt', good.store.api.commits[-1][1])
-        self.assertTrue(self.status()['checkpoint_sync']['ok'])
+        sheet = Path('work/run/samples/epoch_001.png'); sheet.parent.mkdir(parents=True); sheet.write_bytes(b'png')
+        good = Pipeline(request(epochs=5).validate(), self.config, FakeStore(), require_gpu=False)
+        good.epoch_samples = lambda epoch: sheet
+        self.assertTrue(good.sync_epoch())
+        commits = dict(good.store.api.commits)
+        self.assertIn('runs/run-20261224-120000-abc123/last.pt', commits['run-20261224-120000-abc123: epoch 1'])
+        self.assertEqual(commits['run-20261224-120000-abc123: epoch 1 samples'],
+                         ['runs/run-20261224-120000-abc123/samples/epoch_001.png'])
+        state = self.status()
+        self.assertTrue(state['checkpoint_sync']['ok'])
+        self.assertEqual((state['epoch_seconds_avg'], state['eta_seconds']), (60., 240))
+        self.assertFalse(good.sync_epoch())            # nothing new: no upload
+        good.heartbeat()
+        self.assertEqual(good.store.api.commits[-1][0], 'run-20261224-120000-abc123: heartbeat')
         bad = Pipeline(request().validate(), self.config, FakeStore(fail=True), require_gpu=False)
+        bad.epoch_samples = lambda epoch: None
         bad.sync_epoch()
         self.assertFalse(self.status()['checkpoint_sync']['ok'])
         bad.store.api.fail = False; bad.sync_epoch()   # the next tick retries the same epoch
@@ -207,6 +218,30 @@ class PipelineTests(unittest.TestCase):
         bad.store.api.fail = True
         with self.assertRaises(StageError):
             bad.sync_epoch(final=True)
+
+
+class EpochSampleTests(unittest.TestCase):
+    def test_sheet_from_tiny_untrained_checkpoint(self):
+        """Renders on CPU from a 1-layer random model; checks layout, not quality."""
+        import hashlib, torch
+        from dataclasses import asdict
+        from mlops.epoch_samples import render
+        from transformer.compositional import CompositionalConfig, CompositionalTransformer
+        names = {f: list(v) for f, v in FIELDS.items()}
+        with tempfile.TemporaryDirectory() as tmp:
+            codec = Path(tmp) / 'tokenizer.pt'
+            torch.save(dict(model_type='pixel_patch_v1', codebook=torch.rand(16, 12),
+                            config=dict(num_embeddings=16, patch_size=2, in_channels=3)), codec)
+            cfg = CompositionalConfig(16, 1024, tuple(len(v) for v in names.values()), 1, 1, 16)
+            torch.manual_seed(0); model = CompositionalTransformer(cfg)
+            checkpoint = Path(tmp) / 'last.pt'
+            torch.save(dict(model_type='compositional_v2', epoch=3, config=asdict(cfg), model_state=model.state_dict(),
+                            conditions_metadata=dict(condition_fields=list(names), condition_names=names),
+                            tokenizer=dict(checkpoint=str(codec), grid=[32, 32],
+                                           checkpoint_sha256=hashlib.sha256(codec.read_bytes()).hexdigest())), checkpoint)
+            sheet, epoch = render(checkpoint, per_scene=1, device=torch.device('cpu'))
+            self.assertEqual(epoch, 3)
+            self.assertEqual(sheet.size, (4 + 132, 3 * (128 + 14 + 4) + 4))
 
 
 class KernelTests(unittest.TestCase):

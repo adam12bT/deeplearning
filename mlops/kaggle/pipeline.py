@@ -35,9 +35,6 @@ TOKENIZER = WORK / 'tokenizer.pt'
 TOKENS = WORK / 'tokens'
 CHECKPOINTS = WORK / 'checkpoints'
 RUN = WORK / 'run'
-SAMPLE_SCENES = [('day', 'mountains', 'grass', 'river', 'trees'),
-                 ('sunset', 'volcano', 'rock', 'lake', 'none'),
-                 ('night', 'plains', 'grass', 'lake', 'settlement')]
 SECRET_NAMES = ('HF_TOKEN', 'MLFLOW_TRACKING_PASSWORD', 'MLFLOW_TRACKING_TOKEN')
 
 
@@ -206,41 +203,79 @@ class Pipeline:
             stop.set(); watcher.join()
         self.sync_epoch(final=True)
 
-    def watch_epochs(self, stop, interval=10):
+    def watch_epochs(self, stop, interval=10, heartbeat=60):
+        last_beat = time.monotonic()
         while not stop.wait(interval):
-            self.sync_epoch()
+            if self.sync_epoch():
+                last_beat = time.monotonic()
+            elif time.monotonic() - last_beat >= heartbeat:
+                self.heartbeat(); last_beat = time.monotonic()
+
+    def heartbeat(self):
+        """Keep 'last update' fresh between epochs; a missed beat is harmless."""
+        self.status('training')
+        try:
+            self.store.upload(self.request.run_id, {'pipeline.json': RUN / 'pipeline.json'},
+                              f'{self.request.run_id}: heartbeat')
+        except Exception as error:
+            print(f'[pipeline] heartbeat upload failed: {type(error).__name__}', flush=True)
+
+    def epoch_samples(self, epoch):
+        """Sample sheet from the newest checkpoint. Failure is recorded, never fatal."""
+        out = RUN / 'samples' / f'epoch_{epoch:03d}.png'
+        if out.exists(): return out
+        try:
+            self.command('sampling', ['-m', 'mlops.epoch_samples', '--checkpoint',
+                                      (CHECKPOINTS / 'last.pt').as_posix(), '--out', out.as_posix()],
+                         'samples.log')
+            return out
+        except StageError as error:
+            self.status('training', sample_error=dict(epoch=epoch, message=str(error)))
+            return None
 
     def sync_epoch(self, final=False):
-        """Upload weights once per completed epoch; never stops training on failure."""
+        """After each completed epoch: samples, then weights, history and status.
+
+        Upload failures never stop training; they are retried on the next tick.
+        Returns True when an epoch was uploaded.
+        """
         history_path = RUN / 'history.json'
         try:
             history = json.loads(history_path.read_text()) if history_path.exists() else []
         except ValueError:
-            return  # half-written; next tick
+            return False  # half-written; next tick
         done = len(history)
-        if not final and done <= self.synced_epoch: return  # failed uploads retry next tick
+        if not final and done <= self.synced_epoch: return False
         last = history[-1] if history else {}
-        self.status('training', epoch=done, last_epoch=last)
+        seconds = [row['seconds'] for row in history if row.get('seconds')]
+        average = sum(seconds) / len(seconds) if seconds else None
+        remaining = max(0, self.request.epochs - done)
+        self.status('training', epoch=done, last_epoch=last, epoch_seconds_avg=average,
+                    eta_seconds=round(average * remaining) if average else None)
+        files = {}
+        if done and done > self.synced_epoch:
+            sheet = self.epoch_samples(done)
+            if sheet: files[f'samples/{sheet.name}'] = sheet
         try:
             self.sync(f'{self.request.run_id}: epoch {done}', weights=True)
+            if files: self.store.upload(self.request.run_id, files, f'{self.request.run_id}: epoch {done} samples')
             self.synced_epoch = done
             self.status('training', checkpoint_sync=dict(epoch=done, utc=now(), ok=True))
+            return True
         except Exception as error:
             self.status('training', checkpoint_sync=dict(epoch=done, utc=now(), ok=False,
                                                          error=scrub(f'{type(error).__name__}: {error}')[:300]))
             if final: raise StageError('training', 'Could not save the final checkpoint to Hugging Face') from None
+            return False
 
     def sample(self):
+        """Final sample sheet from the best checkpoint."""
         self.status('sampling')
-        out = WORK / 'samples'
-        for scene in SAMPLE_SCENES:
-            arguments = ['generate_compositional.py', '--checkpoint', (CHECKPOINTS / 'best.pt').as_posix(),
-                         '--out-dir', out.as_posix(), '--num-images', '4']
-            for field, value in zip(('sky', 'landform', 'ground', 'water', 'objects'), scene):
-                arguments += ['--' + field, value]
-            self.command('sampling', arguments, 'samples.log')
-        files = {f'samples/{grid.parent.name}.png': grid for grid in out.rglob('*_grid.png')}
-        self.store.upload(self.request.run_id, files, f'{self.request.run_id}: preview samples')
+        out = RUN / 'samples' / 'final_best.png'
+        self.command('sampling', ['-m', 'mlops.epoch_samples', '--checkpoint', (CHECKPOINTS / 'best.pt').as_posix(),
+                                  '--out', out.as_posix(), '--per-scene', '4'], 'samples.log')
+        files = {f'samples/{path.name}': path for path in sorted((RUN / 'samples').glob('*.png'))}
+        self.store.upload(self.request.run_id, files, f'{self.request.run_id}: samples')
         return sorted(files)
 
     # ---------- whole run ----------

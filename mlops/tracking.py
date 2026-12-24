@@ -9,13 +9,24 @@ ROOT=Path(__file__).resolve().parents[1]
 EXPERIMENT='Pixel Landscape Training'
 
 
+def local_directory():
+    # MLFLOW_LOCAL_DIR moves the local store, e.g. to a Space's data folder.
+    directory=Path(os.getenv('MLFLOW_LOCAL_DIR') or ROOT/'artifacts/mlflow');directory.mkdir(parents=True,exist_ok=True)
+    return directory
+
+
 def local_tracking_uri():
-    directory=ROOT/'artifacts/mlflow';directory.mkdir(parents=True,exist_ok=True)
-    return 'sqlite:///'+(directory/'tracking.db').as_posix()
+    return 'sqlite:///'+(local_directory()/'tracking.db').as_posix()
 
 
 def tracking_uri():
     return os.getenv('MLFLOW_TRACKING_URI') or local_tracking_uri()
+
+
+def is_remote(uri):
+    """A tracking server (http/https/databricks) stores artifacts itself.
+    Credentials come only from MLflow's own env vars, e.g. MLFLOW_TRACKING_USERNAME/PASSWORD."""
+    return uri.split(':',1)[0].lower() in ('http','https','databricks')
 
 
 class RunTracker:
@@ -25,8 +36,11 @@ class RunTracker:
         self.uri=uri or tracking_uri();self.client=MlflowClient(tracking_uri=self.uri)
         existing=self.client.get_experiment_by_name(experiment)
         if existing is None:
-            artifact_dir=ROOT/'artifacts/mlflow/files';artifact_dir.mkdir(parents=True,exist_ok=True)
-            experiment_id=self.client.create_experiment(experiment,artifact_location=artifact_dir.as_uri())
+            if is_remote(self.uri):
+                experiment_id=self.client.create_experiment(experiment)
+            else:
+                artifact_dir=local_directory()/'files';artifact_dir.mkdir(parents=True,exist_ok=True)
+                experiment_id=self.client.create_experiment(experiment,artifact_location=artifact_dir.as_uri())
         else:experiment_id=existing.experiment_id
         mapping=self.directory/'mlflow.json'
         saved=json.loads(mapping.read_text()) if mapping.exists() else {}
