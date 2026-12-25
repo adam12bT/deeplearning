@@ -19,7 +19,7 @@ SOURCES = [
     ('backend', '**/*.py'), ('mlops', '*.py'), ('transformer', '*.py'), ('tokenizer', '*.py'),
     ('frontend/src', '**/*'), ('frontend/public', '**/*'),
 ]
-FILES = ['models/registry.json', 'configs/training.json', 'frontend/package.json', 'frontend/package-lock.json',
+FILES = ['datasets/__init__.py', 'datasets/generate_compositional.py', 'models/registry.json', 'configs/training.json', 'frontend/package.json', 'frontend/package-lock.json',
          'frontend/index.html', 'frontend/vite.config.ts', 'frontend/tsconfig.json']
 BINARY = {'.png', '.jpg', '.jpeg', '.gif', '.ico', '.webp', '.woff', '.woff2'}
 SKIP = ('__pycache__', 'backend/tests/')

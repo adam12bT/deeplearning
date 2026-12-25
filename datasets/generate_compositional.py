@@ -24,6 +24,16 @@ HOLDOUTS = [dict(sky='night',landform='volcano',ground='sand'),
             dict(sky='sunset',landform='mountains',ground='grass')]
 # Combinations that make no sense and are never generated (a swamp sits on flat land).
 EXCLUDED = [dict(ground='marsh',landform='mountains'), dict(ground='marsh',landform='volcano')]
+# Words people type for each value. The text interpreter (LLM) is built from FIELDS, EXCLUDED
+# and WORDS, so a new biome added here is understood without touching the backend.
+WORDS = {
+    'night': ['moon', 'moonlight', 'stars'], 'sunset': ['dusk', 'evening'], 'dawn': ['sunrise', 'morning'],
+    'mountains': ['hills', 'peaks'], 'volcano': ['lava', 'eruption'],
+    'sand': ['desert', 'beach', 'dunes'], 'rock': ['stone', 'rocky', 'barren'],
+    'marsh': ['swamp', 'bog', 'wetland', 'bayou', 'fen', 'mire'],
+    'ocean': ['sea', 'coast'], 'lake': ['pond'], 'river': ['stream', 'creek'],
+    'trees': ['forest', 'woods'], 'settlement': ['village', 'houses', 'town'],
+}
 SIZE = 64
 
 

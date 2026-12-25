@@ -25,21 +25,22 @@ class ServiceError(Exception):
 BASE_CONTROLS = {'sky':['dawn','day','night','sunset'],'landform':['plains','mountains','volcano'],
                  'ground':['grass','sand','rock'],'water':['none','river','lake','ocean'],
                  'objects':['none','trees','settlement']}
-NOT_WITH = {'marsh':'marsh/swamp only on plains, never with mountains or volcano'}
 
 
-def system_prompt(controls=None):
-    """The interpreter's instructions, listing only what the live model can draw."""
-    c = controls or BASE_CONTROLS
-    allowed = '; '.join(f"{field}: {'/'.join(c[field])}" for field in ('sky','landform','ground','water','objects'))
-    marsh = ('Map swamp/marsh/bog/wetland/bayou to marsh ground; '+NOT_WITH['marsh']+'.\n'
-             if 'marsh' in c['ground'] else 'Swamps/marshes/wetlands are unsupported: list them in unsupported.\n')
+def system_prompt():
+    """The interpreter's instructions: every value the scene generator can draw."""
+    from backend import vocabulary
+    c = vocabulary.controls()
+    allowed = '; '.join(f"{field}: {'/'.join(c[field])}" for field in vocabulary.ORDER)
+    words = '\n'.join(vocabulary.word_lines())
+    rules = ''.join(f'Never combine {vocabulary.describe_rule(rule)}.\n' for rule in vocabulary.EXCLUDED)
     return f'''Translate a landscape description into JSON for a limited 64x64 pixel-art generator.
 Return exactly {{"scene":{{"sky":...,"landform":...,"ground":...,"water":...,"objects":...}},
 "unsupported":[],"explanation":"One short sentence describing the interpreted scene"}}.
 Allowed {allowed}.
-Map moon/moonlight to night, desert to sand, village/houses to settlement, forest to trees,
-sea/coast to ocean. {marsh}Respect negations. Default unspecified fields to day, plains, grass, none, none.
+Map these words to values:
+{words}
+{rules}Respect negations. Default unspecified fields to day, plains, grass, none, none.
 List unsupported requested concepts or constraints (dragons, people, castles, exact object counts,
 precise positions, multiple incompatible choices for one field) in unsupported. Do not silently
 replace them with supported concepts. If the request is not a landscape, mark that unsupported.
@@ -59,7 +60,7 @@ async def interpret(prompt,settings,controls=None):
                 headers={'Authorization':f'Bearer {settings.groq_api_key}'},
                 json={'model':settings.groq_model,'temperature':0,'max_completion_tokens':1200,
                       'response_format':{'type':'json_object'},
-                      'messages':[{'role':'system','content':system_prompt(controls)},{'role':'user','content':prompt}]})
+                      'messages':[{'role':'system','content':system_prompt()},{'role':'user','content':prompt}]})
         if response.status_code==429:
             raise ServiceError('llm_rate_limit','The text service is busy. Please try again later.',429)
         if response.status_code in (401,403):
@@ -72,10 +73,16 @@ async def interpret(prompt,settings,controls=None):
             logger.warning('Groq output incomplete model=%s finish=%s',settings.groq_model,payload['choices'][0].get('finish_reason'))
             raise ValueError('Incomplete LLM response')
         plan=ScenePlan.model_validate_json(payload['choices'][0]['message']['content'])
+        from backend import vocabulary
+        rule=vocabulary.excluded(plan.scene.model_dump())
+        if rule:
+            raise ServiceError('unsupported_scene',f'The generator never draws {vocabulary.describe_rule(rule)}. '
+                               'Try another landform.',422)
         c=controls or BASE_CONTROLS
         missing=[f'{f}={getattr(plan.scene,f)}' for f in c if getattr(plan.scene,f) not in c[f]]
         if missing:
-            raise ServiceError('unsupported_scene',f"The live model cannot draw {', '.join(missing)} yet.",422)
+            raise ServiceError('unsupported_scene',f"Understood {', '.join(missing)}, but the live model cannot draw it yet: "
+                               'train a model with it and deploy it from /admin.',422)
         return plan
     except ServiceError:raise
     except httpx.TimeoutException:

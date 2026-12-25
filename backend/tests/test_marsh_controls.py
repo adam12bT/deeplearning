@@ -24,18 +24,28 @@ def groq(scene):
 class MarshControlTests(unittest.IsolatedAsyncioTestCase):
     settings = Settings('key', 'model', None, 'owner/space', (), Path('unused'))
 
-    def test_prompt_lists_only_what_the_live_model_knows(self):
-        self.assertIn('ground: grass/sand/rock;', system_prompt())
-        self.assertIn('Swamps/marshes/wetlands are unsupported', system_prompt())
-        self.assertIn('ground: grass/sand/rock/marsh;', system_prompt(WITH_MARSH))
-        self.assertIn('never with mountains or volcano', system_prompt(WITH_MARSH))
+    def test_prompt_lists_everything_the_generator_draws(self):
+        from datasets.generate_compositional import FIELDS
+        text = system_prompt()
+        for field, values in FIELDS.items():
+            self.assertIn(f"{field}: {'/'.join(values)}", text)
+        self.assertIn('swamp/bog/wetland/bayou/fen/mire -> ground=marsh', text)
+        self.assertIn('Never combine ground=marsh with landform=mountains.', text)
+
+    async def test_marsh_on_mountains_is_refused(self):
+        patcher, _ = groq({**SCENE, 'landform': 'mountains'})
+        with patcher, self.assertRaises(ServiceError) as caught:
+            await interpret('a swamp in the mountains', self.settings, WITH_MARSH)
+        self.assertEqual(caught.exception.status, 422)
+        self.assertIn('never draws ground=marsh with landform=mountains', caught.exception.message)
 
     async def test_old_model_refuses_marsh_with_a_clear_message(self):
         patcher, _ = groq(SCENE)
         with patcher, self.assertRaises(ServiceError) as caught:
             await interpret('a swamp', self.settings)
         self.assertEqual((caught.exception.code, caught.exception.status), ('unsupported_scene', 422))
-        self.assertIn('ground=marsh', caught.exception.message)
+        self.assertIn('Understood ground=marsh', caught.exception.message)
+        self.assertIn('deploy it from /admin', caught.exception.message)
 
     async def test_marsh_model_accepts_marsh(self):
         patcher, mock = groq(SCENE)
