@@ -222,14 +222,22 @@ const FIELD_LABELS:Record<string,string> = {sky:'Sky', landform:'Landform', grou
 const blocked = (excluded:Record<string,string>[], scene:Record<string,string>)=>
   excluded.find(rule=>Object.entries(rule).every(([k,v])=>scene[k]===v));
 
+type TestImage = {image_base64:string; seed:number; seconds:number; scene:Record<string,string>; warning:string|null};
+type TestBatch = {id:number; model:string; version:string; epoch:number|null; temperature:number; mixed:boolean;
+  scene:Record<string,string>; total:number; images:TestImage[]; state:'running'|'done'|'stopped'|'failed'; error?:string};
+const MAX_IMAGES = 32;
+const sceneText = (scene:Record<string,string>)=>Object.values(scene).join(' / ');
+
 function TestGenerator(){
   const [options,setOptions] = useState<TestOptions|null>(null);
   const [model,setModel] = useState('live');
   const [scene,setScene] = useState<Record<string,string>>({sky:'day', landform:'plains', ground:'grass', water:'lake', objects:'trees'});
-  const [seed,setSeed] = useState(''); const [temperature,setTemperature] = useState(1); const [count,setCount] = useState(1);
+  const [seed,setSeed] = useState(''); const [temperature,setTemperature] = useState(1);
+  const [count,setCount] = useState('1'); const [mixed,setMixed] = useState(false);
   const [known,setKnown] = useState<Record<string,Controls>>({});   // what each model was trained with
-  const [results,setResults] = useState<TestResult[]>([]);
+  const [batches,setBatches] = useState<TestBatch[]>([]);
   const [busy,setBusy] = useState(false); const [error,setError] = useState('');
+  const stop = useRef(false);
 
   useEffect(()=>{ api.testOptions().then(o=>{ setOptions(o);
     const k:Record<string,Controls> = {}; o.models.forEach(m=>{ if(m.controls) k[m.id]=m.controls; }); setKnown(k);
@@ -238,66 +246,94 @@ function TestGenerator(){
     {error ? <div className="notice error" role="alert">{error}</div> : <p className="muted">Loading…</p>}</section>;
 
   const controls = known[model];
-  const unknown = controls ? Object.keys(scene).filter(f=>!controls[f]?.includes(scene[f])).map(f=>`${f}=${scene[f]}`) : [];
-  const rule = blocked(options.excluded, scene);
+  const unknown = !mixed && controls ? Object.keys(scene).filter(f=>!controls[f]?.includes(scene[f])).map(f=>`${f}=${scene[f]}`) : [];
+  const rule = !mixed && blocked(options.excluded, scene);
   const chosen = options.models.find(m=>m.id===model);
   const seedValue = seed.trim()==='' ? undefined : Number(seed);
-  const seedValid = seedValue===undefined || (Number.isInteger(seedValue) && seedValue>=0 && seedValue<=2147483000);
+  const seedValid = seedValue===undefined || (Number.isInteger(seedValue) && seedValue>=0 && seedValue<=2147483000-MAX_IMAGES);
+  const total = Number(count); const countValid = Number.isInteger(total) && total>=1 && total<=MAX_IMAGES;
 
-  function randomScene(){
+  function pickScene(limitTo?:Controls){
+    // A random combination the generator draws, using only values the model knows (when known).
     const next:Record<string,string> = {};
-    for(let i=0;i<50;i++){
-      for(const [f,values] of Object.entries(options!.fields)) next[f]=values[Math.floor(Math.random()*values.length)];
+    for(let i=0;i<100;i++){
+      for(const [f,values] of Object.entries(options!.fields)){
+        const allowed = limitTo ? values.filter(v=>limitTo[f]?.includes(v)) : values;
+        next[f]=allowed[Math.floor(Math.random()*allowed.length)];
+      }
       if(!blocked(options!.excluded,next)) break;
     }
-    setScene({...next});
+    return {...next};
   }
+  const update = (id:number, change:(b:TestBatch)=>TestBatch)=>setBatches(list=>list.map(b=>b.id===id?change(b):b));
+
   async function generate(){
-    setBusy(true); setError('');
-    try{
-      const result = await api.testGenerate({model, scene, seed:seedValue, temperature, count});
-      setKnown(k=>({...k, [model]:result.controls}));
-      setResults(r=>[result, ...r].slice(0,8));
-    }catch(e){ setError(message(e)); }finally{ setBusy(false); }
+    setBusy(true); setError(''); stop.current = false;
+    const id = Date.now(); const base = seedValue ?? Math.floor(Math.random()*(2147483000-MAX_IMAGES));
+    const batch:TestBatch = {id, model, version:chosen?.label ?? model, epoch:null, temperature, mixed, scene:{...scene},
+                             total, images:[], state:'running'};
+    setBatches(list=>[batch, ...list].slice(0,6));
+    let limits = known[model];
+    // One image per request, so a long batch never times out and each image shows as soon as it is ready.
+    for(let i=0;i<total;i++){
+      if(stop.current){ update(id, b=>({...b, state:'stopped'})); setBusy(false); return; }
+      const target = mixed ? pickScene(limits) : scene;
+      try{
+        const r = await api.testGenerate({model, scene:target, seed:base+i, temperature, count:1});
+        limits = r.controls; setKnown(k=>({...k, [model]:r.controls}));
+        update(id, b=>({...b, version:r.version, epoch:r.epoch,
+          images:[...b.images, {...r.images[0], scene:r.scene, warning:r.warning}]}));
+      }catch(e){
+        update(id, b=>({...b, state:'failed', error:message(e)})); setBusy(false); return;
+      }
+    }
+    update(id, b=>({...b, state:'done'})); setBusy(false);
   }
 
   return <section className="panel">
     <h2>Test generator</h2>
     <p className="muted">Pick any scene and any model. Nothing is published and the public site is not affected.
-      Loading a run for the first time takes about a minute.</p>
+      Loading a run for the first time takes about a minute; then each image takes about 6 seconds.</p>
     <div className="form-grid">
-      <label>Model<select value={model} onChange={e=>setModel(e.target.value)}>
+      <label>Model<select value={model} disabled={busy} onChange={e=>setModel(e.target.value)}>
         {options.models.map(m=><option key={m.id} value={m.id}>
           {m.id==='live' ? m.label : `${m.label} · ${m.state} · epoch ${m.epoch}${m.best_val_loss!=null?` · best val ${m.best_val_loss.toFixed(3)}`:''}`}
         </option>)}</select>
         {chosen && chosen.id!=='live' && chosen.state!=='finished' && <small>{chosen.state==='failed'
           ? 'This run stopped early: uses its best saved epoch.' : 'Still training: uses its best epoch so far.'}</small>}</label>
       {Object.entries(options.fields).map(([field,values])=><label key={field}>{FIELD_LABELS[field] ?? field}
-        <select value={scene[field]} onChange={e=>setScene({...scene, [field]:e.target.value})}>
+        <select value={scene[field]} disabled={mixed||busy} onChange={e=>setScene({...scene, [field]:e.target.value})}>
           {values.map(v=><option key={v} value={v}>{v}{controls && !controls[field]?.includes(v) ? ' (not in this model)' : ''}</option>)}
         </select></label>)}
-      <label>Seed<input type="number" min={0} placeholder="random" value={seed} onChange={e=>setSeed(e.target.value)}/>
-        <small>Leave empty for a random seed. Same seed + scene + model = same image.</small></label>
-      <label>Temperature<input type="number" min={0.5} max={1.5} step={0.05} value={temperature}
+      <label>Number of images<input type="number" min={1} max={MAX_IMAGES} value={count} disabled={busy}
+        onChange={e=>setCount(e.target.value)}/><small>1 to {MAX_IMAGES}. About {Math.max(1,Math.round(total*6/60))} min for {countValid?total:'—'}.</small></label>
+      <label>Seed<input type="number" min={0} placeholder="random" value={seed} disabled={busy} onChange={e=>setSeed(e.target.value)}/>
+        <small>Empty = random. Images use this seed, +1, +2, … Same seed + scene + model = same image.</small></label>
+      <label>Temperature<input type="number" min={0.5} max={1.5} step={0.05} value={temperature} disabled={busy}
         onChange={e=>setTemperature(Number(e.target.value))}/><small>Lower = safer, higher = more variety. Public site uses 1.0.</small></label>
-      <label>Variations<select value={count} onChange={e=>setCount(Number(e.target.value))}>
-        {[1,2,3,4].map(n=><option key={n} value={n}>{n}</option>)}</select><small>Consecutive seeds.</small></label>
     </div>
+    <label className="check"><input type="checkbox" checked={mixed} disabled={busy} onChange={e=>setMixed(e.target.checked)}/>
+      A different random scene for each image <span className="muted small">(only combinations the generator draws and the model knows)</span></label>
     {rule && <div className="notice warn">The generator never draws {Object.entries(rule).map(([k,v])=>`${k}=${v}`).join(' with ')},
       so no model has seen it. You can still try it: expect a blend.</div>}
     {unknown.length>0 && <div className="notice warn">This model was not trained with {unknown.join(', ')}. Pick another model or value.</div>}
     <div className="test-actions">
-      <button className="primary" disabled={busy || !seedValid || unknown.length>0 || temperature<0.5 || temperature>1.5}
-        onClick={generate}>{busy ? 'Generating…' : count>1 ? `Generate ${count} images` : 'Generate'}</button>
-      <button className="secondary" disabled={busy} onClick={randomScene}>Random scene</button>
+      <button className="primary" disabled={busy || !seedValid || !countValid || unknown.length>0 || temperature<0.5 || temperature>1.5}
+        onClick={generate}>{busy ? 'Generating…' : total>1 && countValid ? `Generate ${total} images` : 'Generate'}</button>
+      {busy ? <button className="secondary" onClick={()=>{ stop.current = true; }}>Stop</button>
+            : <button className="secondary" disabled={mixed} onClick={()=>setScene(pickScene())}>Random scene</button>}
     </div>
     {error && <div className="notice error" role="alert">{error}</div>}
-    {results.map((r,i)=><div key={i} className="test-result">
-      <h3>{Object.values(r.scene).join(' / ')} <span className="muted">· {r.version} (epoch {r.epoch}) · temperature {r.temperature}</span></h3>
-      {r.warning && <p className="small muted">{r.warning}</p>}
-      <div className="test-images">{r.images.map(img=><figure key={img.seed}>
-        <img className="sample" src={`data:image/png;base64,${img.image_base64}`} alt={`${Object.values(r.scene).join(', ')}, seed ${img.seed}`}/>
-        <figcaption className="small muted">seed {img.seed} · {img.seconds} s <button className="link" onClick={()=>setSeed(String(img.seed))}>use seed</button></figcaption>
+    {batches.map(b=><div key={b.id} className="test-result">
+      <h3>{b.mixed ? 'Random scenes' : sceneText(b.scene)} <span className="muted">· {b.version}{b.epoch!=null?` (epoch ${b.epoch})`:''} ·
+        temperature {b.temperature} · {b.images.length}/{b.total}{b.state==='running'?' — generating…':b.state==='stopped'?' — stopped':''}</span></h3>
+      {b.state==='running' && <div className="progress"><span style={{width:`${100*b.images.length/b.total}%`}}/></div>}
+      {!b.mixed && b.images[0]?.warning && <p className="small muted">{b.images[0].warning}</p>}
+      {b.error && <div className="notice error" role="alert">{b.error}</div>}
+      <div className={`test-images${b.total>4?' many':''}`}>{b.images.map(img=><figure key={img.seed}>
+        <img className="sample" src={`data:image/png;base64,${img.image_base64}`} alt={`${sceneText(img.scene)}, seed ${img.seed}`}/>
+        <figcaption className="small muted">{b.mixed && <span className="scene-name">{sceneText(img.scene)}</span>}
+          seed {img.seed} · {img.seconds} s <button className="link" onClick={()=>{ setSeed(String(img.seed)); setMixed(false); setScene(img.scene); }}>reuse</button></figcaption>
       </figure>)}</div>
     </div>)}
   </section>;
