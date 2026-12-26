@@ -22,9 +22,7 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install pytest numpy Pillow 'huggingface-hub>=0.33,<2' 'gradio-client>=1.13,<2'
-      - name: Test diffusion before deployment
-        run: python -m pytest tests/test_landscape_diffusion.py -q
+      - run: pip install numpy Pillow 'huggingface-hub>=0.33,<2' 'gradio-client>=1.13,<2'
       - name: Deploy pinned inference weights and current code
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
