@@ -206,6 +206,9 @@ class Pipeline:
                      '--extend-tokens', str(auto.get('extend_tokens', 1024)),
                      '--max-vocab', str(auto.get('max_vocab', 4096)), '--seed', str(auto.get('seed', 731301)),
                      '--margin', str(auto.get('margin', 1.25))]
+        if auto.get('target_bad_pixel_fraction') is not None:
+            arguments += ['--target', str(auto['target_bad_pixel_fraction']),
+                          '--round-tokens', str(auto.get('round_tokens', 512))]
         reference = self.config['data'].get('test_fingerprint_labels')   # the scenes the base tokenizer was built for
         if reference: arguments += ['--reference-labels', json.dumps(reference)]
         if not auto.get('enabled', True): arguments.append('--no-extend')

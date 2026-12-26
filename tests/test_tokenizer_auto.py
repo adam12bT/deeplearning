@@ -114,6 +114,27 @@ class RunTests(unittest.TestCase):
         calm = self.run_check({'day/plains/grass/none/none': data['day/plains/grass/none/none']}, reference_labels=reference)
         self.assertFalse(calm['extended']); self.assertIsNone(calm.get('warning'))
 
+    def test_strict_target_reaches_every_combination_in_rounds(self):
+        # Like the lossy original scenes: many colours the base cannot reproduce, old scenes included.
+        reference = dict(sky=['day'], landform=['plains'], ground=['grass'], water=['none'], objects=['none'])
+        shades = [solid(100 + 9 * i, 140, 80) for i in range(12)]
+        data = {'day/plains/grass/none/none': torch.stack([GRASS] * 40 + shades * 5),       # 60% bad (reference)
+                'day/plains/marsh/none/none': torch.stack([GRASS] * 50 + [SNOW, ICE] * 25)}  # 50% bad
+        result = self.run_check(data, reference_labels=reference, target=0.03, round_tokens=4)
+        self.assertEqual(result['limit'], 0.03)                     # the target, not 'worst original x margin'
+        self.assertTrue(result['extended']); self.assertIsNone(result['warning'])
+        self.assertLessEqual(result['after']['worst'], 0.03)
+        self.assertGreaterEqual(result['rounds'], 3)                # 14 colours, 4 per round
+        book = torch.load(self.tmp / 'out.pt', weights_only=False)['codebook']
+        self.assertTrue(torch.equal(book[:3], BASE)); self.assertLessEqual(len(book), 3 + 14)
+
+    def test_unreachable_target_warns_with_what_it_reached(self):
+        shades = [solid(100 + 9 * i, 140, 80) for i in range(12)]
+        result = self.run_check({'day/plains/grass/none/none': torch.stack(shades * 5)}, target=0.03,
+                                round_tokens=4, max_vocab=9)
+        self.assertEqual(result['vocab_size'], 9)
+        self.assertIn('Still', result['warning']); self.assertIn('9 codes', result['warning'])
+
     def test_full_vocabulary_is_an_error(self):
         with self.assertRaises(SystemExit):
             self.run_check(groups(**{'night/mountains/snow': [SNOW]}), max_vocab=3)
@@ -158,6 +179,9 @@ class PipelineTokenizerTests(unittest.TestCase):
         self.assertTrue(info['extended']); self.assertEqual(info['vocab_size'], 5)
         self.assertEqual(info['sha256'], sha('work/tokenizer.pt')); self.assertNotEqual(info['sha256'], info['base_sha256'])
         self.assertIn(['tokenizer.pt'], [files for _, files in store.uploads])
+        report = json.loads(Path('work/run/tokenizer_check.json').read_text())
+        target = self.config['tokenizer_auto']['target_bad_pixel_fraction']
+        self.assertEqual((report['target'], report['limit']), (target, target))   # the strict target from the config
 
     def test_covered_data_trains_with_the_base_tokenizer(self):
         self.data = groups(**{'day/plains/grass': [GRASS, ROCK]})

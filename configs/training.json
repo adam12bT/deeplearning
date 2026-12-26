@@ -7,10 +7,12 @@
     "max_bad_pixel_fraction": 0.02,
     "margin": 1.25,
     "pixel_tolerance": 4,
-    "sample_per_combination": 16,
-    "extend_tokens": 1024,
-    "max_vocab": 4096,
-    "seed": 731301
+    "sample_per_combination": 24,
+    "extend_tokens": 4096,
+    "max_vocab": 6144,
+    "seed": 731301,
+    "target_bad_pixel_fraction": 0.03,
+    "round_tokens": 512
   },
   "data": {
     "generator": "datasets/generate_compositional.py",
