@@ -24,17 +24,17 @@ image-token caches are no longer required to train diffusion.
 
 ## Training and checks
 
-Use the existing `.venv-mlops` Python environment. Install dependencies from
-`requirements.txt` if creating another environment; choose PyTorch for your GPU.
+Training runs on Kaggle's GPU, never locally: start it from the `/admin` page of the Space
+(see `docs/space.md`). The run generates the data, checks the tokenizer, trains
+`training/train_compositional.py` and saves checkpoints to the Hugging Face run repo.
+Deployment is always a separate, manual step on `/admin`.
+
+Run the checks locally (CPU only, no training):
 
 ```powershell
-python -m training.train_landscape_diffusion --run-dir runs/landscape_diffusion_new --checkpoint-dir checkpoints/landscape_diffusion_new
-python -m pytest tests/test_landscape_diffusion.py -q
-python -m mlops.healthcheck_diffusion
+python -m unittest discover -s tests
+python -m unittest discover -s backend/tests
 ```
-
-Training starts a new model; it does not overwrite the selected checkpoint.
-No training was started by the cleanup.
 
 ## Deployment and application
 

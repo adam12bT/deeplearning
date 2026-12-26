@@ -52,6 +52,76 @@ def ridge(r,base,amplitude,step=8):
     return [(x,base+r.randint(-amplitude,amplitude)) for x in range(-4,73,step)]
 
 
+def swamp_backdrop(image,draw,seed,sky,horizon,haze):
+    """Far cypress line and a mist band. Own RNG, so the main random stream is untouched."""
+    s=random.Random(seed^0x5A4A11)
+    tree=mix(light((48,78,62),sky),haze,.28)
+    x=s.randint(-2,3)
+    while x<66:
+        h=s.randint(3,9); w=s.randint(2,4); base=horizon+6
+        draw.line((x,base,x,base-h),fill=tree)
+        draw.ellipse((x-w,base-h-2,x+w,base-h+1),fill=tree)
+        draw.ellipse((x-w+1,base-4,x+w-1,base),fill=tree)
+        x+=s.randint(4,8)
+    mist=mix(light((198,212,194),sky),haze,.45)
+    for y,t in ((horizon+4,.22),(horizon+5,.45),(horizon+6,.55),(horizon+7,.30)):
+        for x in range(64):
+            image.putpixel((x,y),mix(image.getpixel((x,y)),mist,t))
+
+
+def swamp_surface(image,draw,seed,sky,horizon,water_mask,haze):
+    """Mud banks, shallow pools, lily pads and cattails (marsh only).
+
+    Pools are decoration: they stay out of water_mask so the water label and
+    water_pixels keep their meaning. They are kept small when water='none'.
+    """
+    s=random.Random(seed^0xB06)
+    wet=lambda x,y: water_mask.getpixel((x,y))>0
+    mud=light((70,66,42),sky); moss=light((118,132,58),sky)
+    pool=mix(light((50,82,70),sky),haze,.10); glint=mix(pool,haze,.40)
+    for _ in range(10):
+        x,y=s.randrange(64),s.randint(horizon+9,63); w=s.randint(2,5)
+        color=s.choice([mud,moss])
+        for xx in range(max(0,x-w),min(64,x+w)):
+            if not wet(xx,y): draw.point((xx,y),fill=color)
+    for _ in range(s.randint(1,2)):
+        x,y=s.randint(4,59),s.randint(horizon+11,61); w=s.randint(3,6)
+        for dy,half in ((-1,w-2),(0,w),(1,w-1)):
+            for xx in range(max(0,x-half),min(64,x+half+1)):
+                if y+dy<64 and not wet(xx,y+dy): draw.point((xx,y+dy),fill=pool)
+        for xx in range(max(0,x-1),min(64,x+2)):
+            if not wet(xx,y): draw.point((xx,y),fill=glint)
+    # lily pads, only fully inside labelled water
+    spots=[(x,y) for y in range(horizon+10,63) for x in range(2,62)
+           if all(wet(xx,y) for xx in range(x-2,x+3)) and wet(x,y+1)]
+    pad=light((92,148,66),sky); shade=light((48,92,52),sky); bloom=light((238,190,205),sky)
+    done=[]
+    s.shuffle(spots)
+    for x,y in spots:
+        if len(done)>=3: break
+        if any(abs(x-a)<6 and abs(y-b)<3 for a,b in done): continue
+        done.append((x,y))
+        draw.line((x-1,y,x+1,y),fill=pad); draw.line((x,y+1,x+1,y+1),fill=shade)
+        if len(done)%3==1: draw.point((x,y-1),fill=bloom)
+    # cattails along shores, or in tufts on open mud
+    shore=[(x,y) for y in range(horizon+10,63) for x in range(2,62)
+           if not wet(x,y) and wet(x,y+1)]
+    if not shore:
+        shore=[(x,y) for y in range(horizon+12,63) for x in range(2,62) if not wet(x,y)]
+    reed=light((150,166,80),sky); reed_dark=light((86,112,54),sky); head=light((112,68,36),sky)
+    for x,y in sorted(s.sample(shore,min(len(shore),s.randint(2,3))),key=lambda p:p[1]):
+        draw.line((x-1,y,x-2,y-3),fill=reed_dark); draw.line((x+1,y,x+2,y-3),fill=reed_dark)
+        h=s.randint(4,6)
+        draw.line((x,y,x,y-h),fill=reed)
+        draw.line((x,y-h,x,y-h+1),fill=head)
+    if sky=='night':
+        for _ in range(s.randint(9,14)):
+            x,y=s.randint(2,61),s.randint(horizon+2,58)
+            for dx,dy in ((-1,0),(1,0),(0,-1),(0,1)):
+                image.putpixel((x+dx,y+dy),mix(image.getpixel((x+dx,y+dy)),(196,226,92),.25))
+            image.putpixel((x,y),(226,250,128))
+
+
 def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_style=None,geometry_ground=None):
     r=random.Random(seed)
     sky,land,ground,water,objects=(labels[k] for k in FIELDS)
@@ -101,7 +171,7 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
         draw.rectangle((x,y,min(63,x+width),y+1),fill=cloud)
         draw.rectangle((x+2,y-1,min(63,x+width-2),y+1),fill=cloud)
     # Every layer draws over a complete backdrop; no untouched black canvas.
-    ground_colors={'grass':(91,136,76),'sand':(197,158,96),'rock':(122,127,126),'marsh':(80,93,57)}
+    ground_colors={'grass':(91,136,76),'sand':(197,158,96),'rock':(122,127,126),'marsh':(96,108,62)}
     base=light(ground_colors[ground],sky)
     far=mix(light((110,128,129),sky),bottom,.30)
     draw.polygon(ridge(r,horizon,3)+[(68,64),(-4,64)],fill=far)
@@ -149,13 +219,15 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
             shade=mix(light((133,128,129),sky),bottom,min(.7,j*.13))
             draw.rectangle((x-2,y,x+2+j//2,y+2),fill=shade)
     # Sparse, low-contrast ground marks rather than dense noise.
+    if ground=='marsh':
+        swamp_backdrop(image,draw,seed,sky,horizon,bottom)
     for _ in range(95):
         x,y=r.randrange(64),r.randint(horizon+9,63)
         shade=mix(base,r.choice([(205,196,158),(48,73,59),(151,139,108)]),.23)
         draw.line((x,y,min(63,x+r.randint(0,2)),y),fill=shade)
     water_mask=Image.new('L',(64,64)); wd=ImageDraw.Draw(water_mask)
-    wc=light((62,94,77) if ground=='marsh' else (51,126,159),sky)   # marsh water is murky
-    edge=light((190,179,125) if ground=='sand' else (64,77,47) if ground=='marsh' else (99,126,95),sky)
+    wc=light((56,98,90) if ground=='marsh' else (51,126,159),sky)   # marsh water: teal-brown tidal water
+    edge=light((190,179,125) if ground=='sand' else (72,58,40) if ground=='marsh' else (99,126,95),sky)
     if water=='river':
         start=r.randint(18,46); bend=r.randint(-15,15)
         bend_amplitude=r.choice([3,4]); foreground_width=r.randint(9,13)
@@ -194,28 +266,7 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
                 for xx in range(x,min(64,x+r.randint(2,5))):
                     if water_mask.getpixel((xx,y)): draw.point((xx,y),fill=color)
     if ground=='marsh':
-        # Marsh only: horizon mist, mud, lily pads and reeds (thickest near water).
-        # Other grounds never reach this, so their pixels and random draws are unchanged.
-        glow=(lambda c: light(mix(c,(235,240,225),.22),sky)) if sky=='night' else (lambda c: light(c,sky))
-        mist=mix(base,light((178,188,172),sky),.5)
-        for x in range(64):
-            if r.random()<.75: draw.point((x,horizon+6+r.randint(-1,1)),fill=mist)
-        mud=glow((64,58,41))
-        for _ in range(14):
-            x,y=r.randrange(64),r.randint(horizon+10,62)
-            if not water_mask.getpixel((x,y)): draw.line((x,y,min(63,x+r.randint(1,3)),y),fill=mud)
-        pad=glow((88,122,64))
-        for _ in range(10):
-            x,y=r.randrange(64),r.randint(horizon+9,62)
-            if water_mask.getpixel((x,y)) and water_mask.getpixel((min(63,x+1),y)): draw.line((x,y,x+1,y),fill=pad)
-        reed=glow((112,118,60)); tip=glow((98,63,38))
-        for _ in range(60):
-            x,y=r.randrange(64),r.randint(horizon+10,63)
-            if water_mask.getpixel((x,y)): continue
-            near=any(water_mask.getpixel((min(63,max(0,x+dx)),min(63,y+dy))) for dx in (-2,0,2) for dy in (0,2))
-            if not (near or r.random()<.2): continue
-            height=r.randint(2,5); draw.line((x,y,x,y-height),fill=reed)
-            if r.random()<.45: draw.point((x,y-height),fill=tip)
+        swamp_surface(image,draw,seed,sky,horizon,water_mask,bottom)
     # Place props on ground only, with foreground depth controlled by y.
     placed=[]
     if objects!='none':
@@ -235,17 +286,40 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
         if not placed:
             raise ValueError(f'No dry ground for requested objects: {labels}, seed={seed}')
         for x,y in sorted(placed,key=lambda p:p[1]):
-            if objects=='trees':
+            if objects=='trees' and ground=='marsh':
+                # Mangrove: a round canopy held up on three arching roots.
+                root=light((96,70,46),sky); leaves=light((52,104,58),sky); top_leaves=light((88,140,72),sky)
+                lift=r.randint(4,5); top=y-lift
+                for dx in (-3,0,3):
+                    draw.line([(x,top),(x+dx,y)],fill=root)
+                rad=r.randint(4,5)
+                dark=light((34,72,46),sky); moss=light((140,156,112),sky)
+                draw.line((x,top,x,top-2),fill=root,width=2)
+                for ox,oy,s_ in ((-3,-2,rad-1),(3,-3,rad-1),(0,-5,rad)):
+                    draw.ellipse((x+ox-s_,top+oy-s_+1,x+ox+s_,top+oy+s_-2),fill=dark)
+                    draw.ellipse((x+ox-s_+1,top+oy-s_+1,x+ox+s_-1,top+oy),fill=leaves)
+                    draw.line((x+ox-1,top+oy-s_+2,x+ox+1,top+oy-s_+2),fill=top_leaves)
+                for mx,ml in ((-4,2),(4,2)):
+                    draw.line((x+mx,top-1,x+mx,top-1+ml),fill=moss)
+            elif objects=='trees':
                 height=r.randint(7,12)
                 trunk=light((95,72,51),sky)
                 draw.line((x,y,x,y-height),fill=trunk,width=1)
-                leaves=light((49,74,49) if ground=='marsh' else (45,103,64),sky)
+                leaves=light((45,103,64),sky)
                 if ground=='sand':
                     for dx,dy in [(-6,-1),(-4,-3),(5,-2),(6,1)]:
                         draw.line((x,y-height,x+dx,y-height+dy),fill=leaves,width=1)
                 else:
                     draw.polygon([(x,y-height-2),(x-4,y-4),(x+4,y-4)],fill=leaves)
                     draw.polygon([(x,y-height+1),(x-5,y-2),(x+4,y-2)],fill=mix(leaves,light((103,153,81),sky),.3))
+            elif ground=='marsh':
+                # Stilt hut: a plain wooden box on three legs, straw roof.
+                w,h=r.randint(6,8),4; lift=3
+                wall=light((128,94,60),sky); roof=light((176,150,86),sky); leg=light((70,52,34),sky)
+                for lx in (x-w//2,x,x+w//2): draw.line((lx,y,lx,y-lift),fill=leg)
+                draw.rectangle((x-w//2,y-lift-h,x+w//2,y-lift),fill=wall)
+                draw.polygon([(x-w//2-2,y-lift-h),(x,y-lift-h-4),(x+w//2+2,y-lift-h)],fill=roof)
+                draw.rectangle((x-1,y-lift-2,x,y-lift-1),fill=(246,196,98) if sky=='night' else (60,44,30))
             else:
                 w,h=r.randint(4,6),r.randint(4,7)
                 wall=light((195,178,139),sky); roof=light((141,77,61),sky)
