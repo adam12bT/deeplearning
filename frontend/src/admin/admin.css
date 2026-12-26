@@ -55,3 +55,7 @@
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .admin code{background:#222c37;padding:1px 5px;border-radius:3px}
 @media(max-width:700px){.admin{padding:0 18px 40px}.head-actions .muted{display:none}.panel{padding:18px}}
+.test-actions{display:flex;gap:10px;align-items:center;margin:8px 0 4px}
+.test-result{border-top:1px solid var(--line);margin-top:22px}
+.test-images{display:flex;flex-wrap:wrap;gap:14px}.test-images figure{margin:0}
+.test-images .sample{width:256px;height:256px}.test-images figcaption{margin-top:6px;display:flex;gap:8px;align-items:center}

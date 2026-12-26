@@ -30,6 +30,14 @@ export type Overview = {
   deployments:{active:Deployed; history:Deployed[]; error?:string}|null; deploy_job:DeployJob|null; mlflow:boolean;
 };
 
+export type Controls = Record<string,string[]>;
+export type TestModel = {id:string; label:string; ready:boolean; state?:RunState; epoch?:number;
+  best_val_loss?:number|null; controls:Controls|null};
+export type TestOptions = {fields:Controls; excluded:Record<string,string>[]; models:TestModel[]};
+export type TestRequest = {model:string; scene:Record<string,string>; seed?:number; temperature:number; count:number};
+export type TestResult = {model:string; version:string; epoch:number; scene:Record<string,string>; temperature:number;
+  images:{image_base64:string; seed:number; seconds:number}[]; controls:Controls; warning:string|null};
+
 export class ApiError extends Error {
   constructor(message:string, public status:number, public code:string){super(message);}
 }
@@ -58,6 +66,8 @@ export const api = {
   resume:(id:string, epochs?:number)=>request<Run>('POST',`/runs/${id}/resume`,{epochs}),
   deploy:(run_id:string)=>request<DeployJob>('POST','/deploy',{run_id}),
   rollback:()=>request<DeployJob>('POST','/rollback'),
+  testOptions:()=>request<TestOptions>('GET','/playground'),
+  testGenerate:(body:TestRequest)=>request<TestResult>('POST','/playground/generate',body),
 };
 
 // Sample images need the admin header, so they are fetched, not linked.

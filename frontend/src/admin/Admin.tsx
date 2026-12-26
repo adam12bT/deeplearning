@@ -1,11 +1,11 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {api, ApiError, isDemo, sampleUrl} from './api';
-import type {Overview, Run, RunDetail, Settings} from './api';
+import type {Controls, Overview, Run, RunDetail, Settings, TestOptions, TestResult} from './api';
 import {LossChart} from './LossChart';
 import './admin.css';
 
 const REFRESH_MS = 15000;
-type Tab = 'live'|'new'|'history';
+type Tab = 'live'|'new'|'history'|'test';
 type Confirm = {title:string; lines:string[]; action:string; run:()=>Promise<void>};
 
 const short = (text?:string|null, n=8)=>text ? text.slice(0,n) : '—';
@@ -218,6 +218,91 @@ function History({runs, overview, onView, ask}:{runs:Run[]; overview:Overview; o
   </section>;
 }
 
+const FIELD_LABELS:Record<string,string> = {sky:'Sky', landform:'Landform', ground:'Ground', water:'Water', objects:'Objects'};
+const blocked = (excluded:Record<string,string>[], scene:Record<string,string>)=>
+  excluded.find(rule=>Object.entries(rule).every(([k,v])=>scene[k]===v));
+
+function TestGenerator(){
+  const [options,setOptions] = useState<TestOptions|null>(null);
+  const [model,setModel] = useState('live');
+  const [scene,setScene] = useState<Record<string,string>>({sky:'day', landform:'plains', ground:'grass', water:'lake', objects:'trees'});
+  const [seed,setSeed] = useState(''); const [temperature,setTemperature] = useState(1); const [count,setCount] = useState(1);
+  const [known,setKnown] = useState<Record<string,Controls>>({});   // what each model was trained with
+  const [results,setResults] = useState<TestResult[]>([]);
+  const [busy,setBusy] = useState(false); const [error,setError] = useState('');
+
+  useEffect(()=>{ api.testOptions().then(o=>{ setOptions(o);
+    const k:Record<string,Controls> = {}; o.models.forEach(m=>{ if(m.controls) k[m.id]=m.controls; }); setKnown(k);
+  }).catch(e=>setError(message(e))); },[]);
+  if(!options) return <section className="panel"><h2>Test generator</h2>
+    {error ? <div className="notice error" role="alert">{error}</div> : <p className="muted">Loading…</p>}</section>;
+
+  const controls = known[model];
+  const unknown = controls ? Object.keys(scene).filter(f=>!controls[f]?.includes(scene[f])).map(f=>`${f}=${scene[f]}`) : [];
+  const rule = blocked(options.excluded, scene);
+  const chosen = options.models.find(m=>m.id===model);
+  const seedValue = seed.trim()==='' ? undefined : Number(seed);
+  const seedValid = seedValue===undefined || (Number.isInteger(seedValue) && seedValue>=0 && seedValue<=2147483000);
+
+  function randomScene(){
+    const next:Record<string,string> = {};
+    for(let i=0;i<50;i++){
+      for(const [f,values] of Object.entries(options!.fields)) next[f]=values[Math.floor(Math.random()*values.length)];
+      if(!blocked(options!.excluded,next)) break;
+    }
+    setScene({...next});
+  }
+  async function generate(){
+    setBusy(true); setError('');
+    try{
+      const result = await api.testGenerate({model, scene, seed:seedValue, temperature, count});
+      setKnown(k=>({...k, [model]:result.controls}));
+      setResults(r=>[result, ...r].slice(0,8));
+    }catch(e){ setError(message(e)); }finally{ setBusy(false); }
+  }
+
+  return <section className="panel">
+    <h2>Test generator</h2>
+    <p className="muted">Pick any scene and any model. Nothing is published and the public site is not affected.
+      Loading a run for the first time takes about a minute.</p>
+    <div className="form-grid">
+      <label>Model<select value={model} onChange={e=>setModel(e.target.value)}>
+        {options.models.map(m=><option key={m.id} value={m.id}>
+          {m.id==='live' ? m.label : `${m.label} · ${m.state} · epoch ${m.epoch}${m.best_val_loss!=null?` · best val ${m.best_val_loss.toFixed(3)}`:''}`}
+        </option>)}</select>
+        {chosen && chosen.id!=='live' && chosen.state!=='finished' && <small>{chosen.state==='failed'
+          ? 'This run stopped early: uses its best saved epoch.' : 'Still training: uses its best epoch so far.'}</small>}</label>
+      {Object.entries(options.fields).map(([field,values])=><label key={field}>{FIELD_LABELS[field] ?? field}
+        <select value={scene[field]} onChange={e=>setScene({...scene, [field]:e.target.value})}>
+          {values.map(v=><option key={v} value={v}>{v}{controls && !controls[field]?.includes(v) ? ' (not in this model)' : ''}</option>)}
+        </select></label>)}
+      <label>Seed<input type="number" min={0} placeholder="random" value={seed} onChange={e=>setSeed(e.target.value)}/>
+        <small>Leave empty for a random seed. Same seed + scene + model = same image.</small></label>
+      <label>Temperature<input type="number" min={0.5} max={1.5} step={0.05} value={temperature}
+        onChange={e=>setTemperature(Number(e.target.value))}/><small>Lower = safer, higher = more variety. Public site uses 1.0.</small></label>
+      <label>Variations<select value={count} onChange={e=>setCount(Number(e.target.value))}>
+        {[1,2,3,4].map(n=><option key={n} value={n}>{n}</option>)}</select><small>Consecutive seeds.</small></label>
+    </div>
+    {rule && <div className="notice warn">The generator never draws {Object.entries(rule).map(([k,v])=>`${k}=${v}`).join(' with ')},
+      so no model has seen it. You can still try it: expect a blend.</div>}
+    {unknown.length>0 && <div className="notice warn">This model was not trained with {unknown.join(', ')}. Pick another model or value.</div>}
+    <div className="test-actions">
+      <button className="primary" disabled={busy || !seedValid || unknown.length>0 || temperature<0.5 || temperature>1.5}
+        onClick={generate}>{busy ? 'Generating…' : count>1 ? `Generate ${count} images` : 'Generate'}</button>
+      <button className="secondary" disabled={busy} onClick={randomScene}>Random scene</button>
+    </div>
+    {error && <div className="notice error" role="alert">{error}</div>}
+    {results.map((r,i)=><div key={i} className="test-result">
+      <h3>{Object.values(r.scene).join(' / ')} <span className="muted">· {r.version} (epoch {r.epoch}) · temperature {r.temperature}</span></h3>
+      {r.warning && <p className="small muted">{r.warning}</p>}
+      <div className="test-images">{r.images.map(img=><figure key={img.seed}>
+        <img className="sample" src={`data:image/png;base64,${img.image_base64}`} alt={`${Object.values(r.scene).join(', ')}, seed ${img.seed}`}/>
+        <figcaption className="small muted">seed {img.seed} · {img.seconds} s <button className="link" onClick={()=>setSeed(String(img.seed))}>use seed</button></figcaption>
+      </figure>)}</div>
+    </div>)}
+  </section>;
+}
+
 export default function Admin(){
   const [session,setSession] = useState<{configured:boolean; authenticated:boolean}|null>(null);
   const [overview,setOverview] = useState<Overview|null>(null);
@@ -273,11 +358,12 @@ export default function Admin(){
      !session.authenticated ? <Login configured={session.configured} onDone={()=>setSession({...session, authenticated:true})}/> :
      !overview ? <p className="muted">Loading…</p> : <>
       <nav className="tabs" aria-label="Admin sections">
-        {(['live','new','history'] as Tab[]).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>
-          {t==='live'?'Live run':t==='new'?'New run':'Runs history'}{t==='live'&&active && <i aria-label="active"/>}</button>)}
+        {(['live','new','history','test'] as Tab[]).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>setTab(t)}>
+          {t==='live'?'Live run':t==='new'?'New run':t==='history'?'Runs history':'Test generator'}{t==='live'&&active && <i aria-label="active"/>}</button>)}
       </nav>
       {tab==='new' && <NewRun overview={overview} active={active} ask={ask}/>}
       {tab==='live' && <LiveRun run={shownRun} detail={detail} ask={ask}/>}
+      {tab==='test' && <TestGenerator/>}
       {tab==='history' && <><Deployments overview={overview} ask={ask}/>
         <History runs={runs} overview={overview} ask={ask} onView={id=>{ setFocus(id); setTab('live'); }}/></>}
     </>}

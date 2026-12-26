@@ -100,5 +100,34 @@ export async function fakeApi(method:string, path:string, body?:unknown):Promise
     }, 6000);
     return job;
   }
+  if(path==='/playground') return {fields:DEMO_FIELDS, excluded:[{ground:'marsh',landform:'mountains'},{ground:'marsh',landform:'volcano'}],
+    models:[{id:'live', label:`Live model (${deployments.active.version})`, ready:true,
+             controls:{...DEMO_FIELDS, ground:['grass','sand','rock']}},
+            ...all().filter(r=>r.has_best).map(r=>({id:r.run_id, label:r.run_id, ready:true, state:r.state, epoch:r.epoch,
+              best_val_loss:r.best_val_loss, controls:null}))]};
+  if(path==='/playground/generate'){
+    const b = body as {model:string; scene:Record<string,string>; seed?:number; temperature:number; count:number};
+    const seed = b.seed ?? Math.floor(Math.random()*1e6);
+    await wait(700);
+    return {model:b.model, version:b.model==='live'?deployments.active.version:b.model, epoch:20, scene:b.scene,
+      temperature:b.temperature, controls:DEMO_FIELDS,
+      warning:b.scene.ground==='marsh'&&b.scene.landform!=='plains'?'The generator never draws this combination: expect a blend.':null,
+      images:Array.from({length:b.count},(_,i)=>({image_base64:demoScene(b.scene, seed+i), seed:seed+i, seconds:5.8}))};
+  }
   throw fail(404,'Unknown demo route '+path);
+}
+
+const DEMO_FIELDS = {sky:['dawn','day','night','sunset'], landform:['plains','mountains','volcano'],
+  ground:['grass','sand','rock','marsh'], water:['none','river','lake','ocean'], objects:['none','trees','settlement']};
+
+function demoScene(scene:Record<string,string>, seed:number):string {
+  // A flat placeholder in the scene's colours; the real page shows the model's image.
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64; const g = c.getContext('2d')!;
+  const sky:Record<string,string> = {dawn:'#b9a3b8', day:'#6fa6d0', night:'#18213f', sunset:'#d98a6a'};
+  const ground:Record<string,string> = {grass:'#5b884c', sand:'#c59e60', rock:'#7a7f7e', marsh:'#606c3e'};
+  g.fillStyle = sky[scene.sky]; g.fillRect(0,0,64,40); g.fillStyle = ground[scene.ground]; g.fillRect(0,36+(seed%4),64,30);
+  if(scene.landform!=='plains'){ g.fillStyle = scene.landform==='volcano'?'#4f4d4f':'#6b7a86';
+    g.beginPath(); g.moveTo(8,40); g.lineTo(30+(seed%7),14); g.lineTo(56,40); g.fill(); }
+  if(scene.water!=='none'){ g.fillStyle = '#3a78a0'; g.fillRect(20,50,24,6); }
+  return c.toDataURL('image/png').split(',')[1];
 }

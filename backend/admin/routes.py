@@ -33,6 +33,24 @@ class Resume(BaseModel):
     epochs: int | None = Field(default=None, strict=True)
 
 
+class TestScene(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    sky: str = Field(max_length=40)
+    landform: str = Field(max_length=40)
+    ground: str = Field(max_length=40)
+    water: str = Field(max_length=40)
+    objects: str = Field(max_length=40)
+
+
+class TestGenerate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    model: str = Field(max_length=80)
+    scene: TestScene
+    seed: int | None = Field(default=None, ge=0, le=2147483000, strict=True)
+    temperature: float = Field(default=1., ge=.5, le=1.5, allow_inf_nan=False)
+    count: int = Field(default=1, ge=1, le=4, strict=True)
+
+
 class Deploy(BaseModel):
     model_config = ConfigDict(extra='forbid')
     run_id: str
@@ -157,6 +175,21 @@ def create_admin_router(runtime):
             return need(runtime.deploy, 'Deployment').start('rollback')
         except Busy as error:
             raise ServiceError('deploy_busy', str(error), 409) from None
+
+    @router.get('/playground', dependencies=[Depends(require_admin)])
+    def playground():
+        return need(runtime.playground, 'The test generator').options()
+
+    @router.post('/playground/generate', dependencies=[Depends(require_admin)])
+    def playground_generate(body: TestGenerate):
+        from backend.admin.playground import PlaygroundError
+        tool = need(runtime.playground, 'The test generator')
+        try:
+            return tool.generate(body.model, body.scene.model_dump(), body.seed, body.temperature, body.count)
+        except PlaygroundError as error:
+            raise ServiceError('test_refused', str(error), 422) from None
+        except Exception as error:
+            raise ServiceError('test_failed', f'Could not generate with this model: {type(error).__name__}: {error}'[:400], 502) from None
 
     @router.get('/deploy', dependencies=[Depends(require_admin)])
     def deploy_status():

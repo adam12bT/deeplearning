@@ -16,6 +16,7 @@ class Runtime:
     runs: object = None        # run history (HF_TOKEN)
     training: object = None    # start/resume (HF_TOKEN + GITHUB_TOKEN)
     deploy: object = None      # deploy/roll back (local model + HF_TOKEN)
+    playground: object = None  # admin test generator (local model + HF_TOKEN)
     mlflow_enabled: bool = False
     default_pointer: object = None   # callable: the registry's approved release
 
@@ -46,6 +47,7 @@ def build_runtime(settings):
     from backend.inference import registry_pointer
     runtime.default_pointer = lambda: registry_pointer(settings.registry_path)
     token = settings.hf_token
+    publisher = None
     if settings.inference_mode == 'local':
         from backend.inference import ModelHolder
         runtime.holder = ModelHolder(settings.data_dir / 'models', token)
@@ -63,8 +65,14 @@ def build_runtime(settings):
                                             github, config)
     if token and runtime.holder is not None:
         from backend.admin.deploy import DeploymentStore, DeployManager, ReleasePublisher
+        publisher = ReleasePublisher(config['release_repo'], config['checkpoint_repo'], settings.registry_path,
+                                     config, token)
         runtime.deploy = DeployManager(
             runtime.holder, DeploymentStore(config['release_repo'], token),
-            ReleasePublisher(config['release_repo'], config['checkpoint_repo'], settings.registry_path, config, token),
-            runtime.runs, runtime.default_pointer)
+            publisher, runtime.runs, runtime.default_pointer)
+    if runtime.holder is not None:
+        # Without HF_TOKEN only the live model can be tested.
+        from backend.admin.playground import Playground
+        runtime.playground = Playground(runtime.holder, runtime.runs, publisher if token else None,
+                                        settings.data_dir / 'playground', token)
     return runtime
