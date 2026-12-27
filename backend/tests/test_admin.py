@@ -88,7 +88,9 @@ class DeriveTests(unittest.TestCase):
 
     def test_states_and_reasons(self):
         self.assertEqual(self.state(dict(state='queued', updated_utc=iso()))[0], 'queued')
-        self.assertIn('did not start', self.state(dict(state='queued', updated_utc=iso(3600)))[1])
+        self.assertEqual(self.state(dict(state='queued', updated_utc=iso(3600)))[0], 'queued')   # Kaggle GPU queue
+        late = self.state(dict(state='queued', updated_utc=iso(CONFIG['queued_timeout_seconds'] + 60)))[1]
+        self.assertIn('did not start', late); self.assertIn('quota', late)
         self.assertIn('GitHub launch', self.state(dict(state='queued', updated_utc=iso()), dict(conclusion='failure'))[1])
         self.assertEqual(self.state(dict(state='running', updated_utc=iso(60)))[0], 'running')
         state, reason, stalled = self.state(dict(state='running', updated_utc=iso(3600)))

@@ -125,7 +125,7 @@ function LiveRun({run, detail, ask}:{run:Run|undefined; detail:RunDetail|null; a
         lines:[`Continue ${run.run_id} from epoch ${run.epoch}`, `Same settings, up to ${run.max_epochs} epochs`, 'Uses Kaggle GPU quota.'],
         run:async()=>{ await api.resume(run.run_id); }})}>Resume from epoch {run.epoch}</button>}
     </div>}
-    {run.state==='queued' && <div className="notice">Waiting for Kaggle to start the session (usually 1–3 minutes).</div>}
+    {run.state==='queued' && <div className="notice">Waiting for Kaggle to give this run a GPU. Usually 1–3 minutes, but when Kaggle is busy it can take an hour or more; it starts by itself. Do not start another run meanwhile.</div>}
     <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={run.epoch}><span style={{width:`${pct}%`}}/></div>
     <dl className="stats">
       <div><dt>Epoch</dt><dd>{run.epoch} / {total||'—'}</dd></div>

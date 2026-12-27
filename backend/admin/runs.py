@@ -27,7 +27,10 @@ def derive(pipeline, config, now, launch=None):
         if launch and launch.get('conclusion') in ('failure', 'cancelled', 'timed_out', 'startup_failure'):
             return 'failed', 'The GitHub launch workflow failed before Kaggle started. Open it on GitHub for details.', False
         if age is not None and age > config['queued_timeout_seconds']:
-            return 'failed', f'Kaggle did not start this run within {config["queued_timeout_seconds"] // 60} minutes.', False
+            wait = config['queued_timeout_seconds']
+            wait = f'{wait // 3600} hours' if wait >= 7200 else f'{wait // 60} minutes'
+            return ('failed', f'Kaggle did not start this run within {wait}. Its GPU queue may be very long, or your '
+                              'weekly GPU quota is used up (kaggle.com > Settings).', False)
         return 'queued', None, False
     if state in ('starting', 'running'):
         if age is not None and age > config['stale_after_seconds']:

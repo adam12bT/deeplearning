@@ -92,5 +92,5 @@
   },
   "release_repo": "adamnouassida5/pixel-landscape-transformer",
   "stale_after_seconds": 900,
-  "queued_timeout_seconds": 1800
+  "queued_timeout_seconds": 10800
 }
