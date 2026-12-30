@@ -1,4 +1,4 @@
-"""The marsh (swamp) biome: only on plains, and adding it changes nothing about the old scenes.
+"""Added grounds (marsh, autumn, jungle): marsh only on plains, and adding them changes nothing about the old scenes.
 
 A few single images are rendered for checks; no dataset is generated.
 """
@@ -16,7 +16,8 @@ from datasets.validate_compositional import test_fingerprint, test_fingerprint_f
 from mlops.run_request import load_config
 
 # Pixel hashes of original scenes were recorded BEFORE marsh was added: tests/old_scene_hashes.json
-ORIGINAL = {f: [v for v in values if v != 'marsh'] for f, values in FIELDS.items()}
+ADDED = ('marsh', 'autumn', 'jungle')
+ORIGINAL = {f: [v for v in values if v not in ADDED] for f, values in FIELDS.items()}
 
 
 def digest(labels, clean=False):
@@ -28,7 +29,9 @@ class MarshTests(unittest.TestCase):
         marsh = [c for c in combinations() if c['ground'] == 'marsh']
         self.assertEqual(len(marsh), 4 * 4 * 3)                      # sky x water x objects, plains only
         self.assertEqual({c['landform'] for c in marsh}, {'plains'})
-        self.assertEqual(len(combinations()), 4 * 3 * 3 * 4 * 3 + len(marsh))
+        added = [c for c in combinations() if c['ground'] in ('autumn', 'jungle')]
+        self.assertEqual(len(added), 2 * 4 * 3 * 4 * 3)               # autumn and jungle fit every landform
+        self.assertEqual(len(combinations()), 4 * 3 * 3 * 4 * 3 + len(marsh) + len(added))
         for land in ('mountains', 'volcano'):
             labels = dict(sky='day', landform=land, ground='marsh', water='lake', objects='trees')
             self.assertTrue(excluded(labels))
@@ -36,7 +39,8 @@ class MarshTests(unittest.TestCase):
                 render_scene(labels, 1)
 
     def test_new_value_is_last_so_old_indices_keep_their_meaning(self):
-        self.assertEqual(FIELDS['ground'], ['grass', 'sand', 'rock', 'marsh'])
+        self.assertEqual(FIELDS['ground'], ['grass', 'sand', 'rock', 'marsh', 'autumn', 'jungle'])
+        self.assertEqual(FIELDS['landform'], ['plains', 'mountains', 'volcano'])
 
     def test_marsh_looks_different_from_grass(self):
         for sky in ('day', 'night'):
@@ -54,11 +58,22 @@ class MarshTests(unittest.TestCase):
             with self.subTest(scene=key):
                 self.assertEqual(digest(dict(zip(FIELDS, scene.split('/'))), bool(clean)), expected)
 
-    def test_adding_marsh_never_moves_old_test_images(self):
-        old = [c for c in combinations() if c['ground'] != 'marsh']
+    def test_new_grounds_look_different_from_each_other(self):
+        for sky in ('day', 'night'):
+            scene = dict(sky=sky, landform='mountains', ground='autumn', water='river', objects='trees')
+            hashes = {digest(dict(scene, ground=g)) for g in ('grass', 'autumn', 'jungle')}
+            self.assertEqual(len(hashes), 3)
+            for ground in ('autumn', 'jungle'):
+                for objects in ('trees', 'settlement'):
+                    image = render_scene(dict(scene, ground=ground, objects=objects), 7)
+                    self.assertEqual((image.size, image.mode), ((64, 64), 'RGB'))
+                    self.assertGreater(image.info['visible_objects'], 0)
+
+    def test_adding_grounds_never_moves_old_test_images(self):
+        old = [c for c in combinations() if c['ground'] not in ADDED]
         full = plan_images(combinations(), 8, 92731, fixed_test=4)
         before = plan_images(old, 8, 92731, fixed_test=4)
-        self.assertEqual([r for r in full if r[0]['ground'] != 'marsh'], before)
+        self.assertEqual([r for r in full if r[0]['ground'] not in ADDED], before)
         self.assertEqual(sum(1 for r in full if r[0]['ground'] == 'marsh' and r[1] == 'test'), 48 * 4)
 
     def test_original_scenes_keep_their_pin(self):

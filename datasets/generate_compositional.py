@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw
 FIELDS = {
     'sky': ['dawn', 'day', 'night', 'sunset'],
     'landform': ['plains', 'mountains', 'volcano'],
-    'ground': ['grass', 'sand', 'rock', 'marsh'],   # new values go last: old indices never move
+    'ground': ['grass', 'sand', 'rock', 'marsh', 'autumn', 'jungle'],   # new values go last: old indices never move
     'water': ['none', 'river', 'lake', 'ocean'],
     'objects': ['none', 'trees', 'settlement'],
 }
@@ -29,6 +29,8 @@ EXCLUDED = [dict(ground='marsh',landform='mountains'), dict(ground='marsh',landf
 WORDS = {
     'night': ['moon', 'moonlight', 'stars'], 'sunset': ['dusk', 'evening'], 'dawn': ['sunrise', 'morning'],
     'mountains': ['hills', 'peaks'], 'volcano': ['lava', 'eruption'],
+    'autumn': ['fall', 'autumnal', 'golden leaves', 'orange leaves'],
+    'jungle': ['rainforest', 'tropical forest', 'tropics'],
     'sand': ['desert', 'beach', 'dunes'], 'rock': ['stone', 'rocky', 'barren'],
     'marsh': ['swamp', 'bog', 'wetland', 'bayou', 'fen', 'mire'],
     'ocean': ['sea', 'coast'], 'lake': ['pond'], 'river': ['stream', 'creek'],
@@ -122,6 +124,70 @@ def swamp_surface(image,draw,seed,sky,horizon,water_mask,haze):
             image.putpixel((x,y),(226,250,128))
 
 
+def autumn_backdrop(image,draw,seed,sky,horizon,haze):
+    """A far line of round autumn trees in warm colours, softened by haze. Own RNG."""
+    s=random.Random(seed^0xA07A)
+    colors=[light(c,sky) for c in ((196,92,44),(220,150,54),(168,60,40),(204,124,48))]
+    x=s.randint(-3,2)
+    while x<67:
+        w=s.randint(2,4); h=s.randint(2,4); base=horizon+6
+        color=mix(s.choice(colors),haze,.35)
+        draw.ellipse((x-w,base-h-w,x+w,base),fill=color)
+        x+=s.randint(3,6)
+
+
+def autumn_surface(image,draw,seed,sky,horizon,water_mask):
+    """Fallen leaves on the ground, with a few small piles. Own RNG."""
+    s=random.Random(seed^0xFA11)
+    wet=lambda x,y: water_mask.getpixel((x,y))>0
+    leaves=[light(c,sky) for c in ((206,70,42),(232,178,64),(222,124,46),(150,58,36))]
+    for _ in range(s.randint(45,70)):
+        x,y=s.randrange(64),s.randint(horizon+9,63)
+        if not wet(x,y): draw.point((x,y),fill=s.choice(leaves))
+    for _ in range(s.randint(1,3)):
+        x,y=s.randint(3,60),s.randint(horizon+12,62)
+        for dx,dy in ((0,0),(-1,0),(1,0),(0,-1),(-2,0),(2,0)):
+            if 0<=x+dx<64 and not wet(x+dx,y+dy): draw.point((x+dx,y+dy),fill=s.choice(leaves))
+
+
+def jungle_backdrop(image,draw,seed,sky,horizon,haze):
+    """A dense far canopy with a few tall emergent trees, under a light mist. Own RNG."""
+    s=random.Random(seed^0x1A6E)
+    dark=mix(light((30,78,44),sky),haze,.30); mid=mix(light((48,104,54),sky),haze,.30)
+    x=s.randint(-4,0)
+    while x<68:
+        w=s.randint(3,5); base=horizon+7; h=s.randint(3,6)
+        draw.ellipse((x-w,base-h-2,x+w,base+1),fill=s.choice([dark,mid]))
+        x+=s.randint(3,5)
+    for _ in range(s.randint(1,3)):
+        x=s.randint(4,59); h=s.randint(8,12); base=horizon+5
+        draw.line((x,base,x,base-h),fill=dark)
+        draw.ellipse((x-5,base-h-2,x+5,base-h+2),fill=mid)
+        draw.line((x-4,base-h-2,x+3,base-h-2),fill=mix(mid,haze,.2))
+    mist=mix(light((206,222,204),sky),haze,.40)
+    for y,t in ((horizon+6,.18),(horizon+7,.30),(horizon+8,.15)):
+        for x in range(64):
+            image.putpixel((x,y),mix(image.getpixel((x,y)),mist,t))
+
+
+def jungle_surface(image,draw,seed,sky,horizon,water_mask):
+    """Ferns, broad-leaf bushes and a few bright flowers. Own RNG."""
+    s=random.Random(seed^0x7E44)
+    wet=lambda x,y: water_mask.getpixel((x,y))>0
+    fern=light((86,160,70),sky); bush=light((34,86,44),sky); bush_top=light((64,128,58),sky)
+    flowers=[light(c,sky) for c in ((232,64,84),(246,170,54),(222,96,180))]
+    for _ in range(s.randint(4,7)):   # bushes
+        x,y=s.randint(2,61),s.randint(horizon+10,62); w=s.randint(2,4)
+        if any(wet(xx,y) for xx in range(max(0,x-w),min(64,x+w+1))): continue
+        draw.ellipse((x-w,y-2,x+w,y+1),fill=bush); draw.line((x-w+1,y-2,x+w-1,y-2),fill=bush_top)
+        if s.random()<.5: draw.point((x+s.randint(-w+1,w-1),y-1),fill=s.choice(flowers))
+    for _ in range(s.randint(5,9)):   # ferns: little fans of leaves
+        x,y=s.randint(2,61),s.randint(horizon+10,63)
+        if wet(x,y): continue
+        for dx,dy in ((-2,-2),(0,-3),(2,-2),(-3,-1),(3,-1)):
+            draw.line((x,y,x+dx,y+dy),fill=fern)
+
+
 def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_style=None,geometry_ground=None):
     r=random.Random(seed)
     sky,land,ground,water,objects=(labels[k] for k in FIELDS)
@@ -171,7 +237,8 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
         draw.rectangle((x,y,min(63,x+width),y+1),fill=cloud)
         draw.rectangle((x+2,y-1,min(63,x+width-2),y+1),fill=cloud)
     # Every layer draws over a complete backdrop; no untouched black canvas.
-    ground_colors={'grass':(91,136,76),'sand':(197,158,96),'rock':(122,127,126),'marsh':(96,108,62)}
+    ground_colors={'grass':(91,136,76),'sand':(197,158,96),'rock':(122,127,126),'marsh':(96,108,62),
+                   'autumn':(166,108,54),'jungle':(46,100,50)}
     base=light(ground_colors[ground],sky)
     far=mix(light((110,128,129),sky),bottom,.30)
     draw.polygon(ridge(r,horizon,3)+[(68,64),(-4,64)],fill=far)
@@ -221,13 +288,17 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
     # Sparse, low-contrast ground marks rather than dense noise.
     if ground=='marsh':
         swamp_backdrop(image,draw,seed,sky,horizon,bottom)
+    elif ground=='autumn':
+        autumn_backdrop(image,draw,seed,sky,horizon,bottom)
+    elif ground=='jungle':
+        jungle_backdrop(image,draw,seed,sky,horizon,bottom)
     for _ in range(95):
         x,y=r.randrange(64),r.randint(horizon+9,63)
         shade=mix(base,r.choice([(205,196,158),(48,73,59),(151,139,108)]),.23)
         draw.line((x,y,min(63,x+r.randint(0,2)),y),fill=shade)
     water_mask=Image.new('L',(64,64)); wd=ImageDraw.Draw(water_mask)
-    wc=light((56,98,90) if ground=='marsh' else (51,126,159),sky)   # marsh water: teal-brown tidal water
-    edge=light((190,179,125) if ground=='sand' else (72,58,40) if ground=='marsh' else (99,126,95),sky)
+    wc=light({'marsh':(56,98,90),'jungle':(40,128,132)}.get(ground,(51,126,159)),sky)   # marsh: teal-brown; jungle: turquoise
+    edge=light({'sand':(190,179,125),'marsh':(72,58,40),'autumn':(122,90,56),'jungle':(58,70,36)}.get(ground,(99,126,95)),sky)
     if water=='river':
         start=r.randint(18,46); bend=r.randint(-15,15)
         bend_amplitude=r.choice([3,4]); foreground_width=r.randint(9,13)
@@ -267,6 +338,10 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
                     if water_mask.getpixel((xx,y)): draw.point((xx,y),fill=color)
     if ground=='marsh':
         swamp_surface(image,draw,seed,sky,horizon,water_mask,bottom)
+    elif ground=='autumn':
+        autumn_surface(image,draw,seed,sky,horizon,water_mask)
+    elif ground=='jungle':
+        jungle_surface(image,draw,seed,sky,horizon,water_mask)
     # Place props on ground only, with foreground depth controlled by y.
     placed=[]
     if objects!='none':
@@ -301,6 +376,30 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
                     draw.line((x+ox-1,top+oy-s_+2,x+ox+1,top+oy-s_+2),fill=top_leaves)
                 for mx,ml in ((-4,2),(4,2)):
                     draw.line((x+mx,top-1,x+mx,top-1+ml),fill=moss)
+            elif objects=='trees' and ground=='autumn':
+                # Round broadleaf tree in red, orange or yellow.
+                height=r.randint(6,9); trunk=light((96,66,44),sky)
+                tone=r.choice([(204,70,42),(230,150,48),(214,104,40),(236,190,66)])
+                leaves=light(tone,sky); dark=light(tuple(round(c*.72) for c in tone),sky)
+                top_leaves=mix(leaves,light((250,224,140),sky),.35)
+                draw.line((x,y,x,y-height),fill=trunk)
+                draw.ellipse((x-4,y-height-5,x+4,y-height+2),fill=dark)
+                draw.ellipse((x-4,y-height-5,x+3,y-height+1),fill=leaves)
+                draw.line((x-2,y-height-4,x+1,y-height-4),fill=top_leaves)
+                for _ in range(2):
+                    draw.point((x+r.randint(-6,6),y-r.randint(0,height)),fill=leaves)
+            elif objects=='trees' and ground=='jungle':
+                # Tall rainforest tree: wide two-tone canopy with hanging vines.
+                height=r.randint(9,13); trunk=light((84,64,44),sky)
+                dark=light((26,70,40),sky); leaves=light((50,118,56),sky); top_leaves=light((96,160,72),sky)
+                vine=light((60,110,48),sky); w=r.randint(5,7)
+                draw.line((x,y,x,y-height),fill=trunk)
+                draw.line((x-1,y,x-2,y+1),fill=trunk); draw.line((x+1,y,x+2,y+1),fill=trunk)
+                draw.ellipse((x-w,y-height-4,x+w,y-height+2),fill=dark)
+                draw.ellipse((x-w+1,y-height-4,x+w-1,y-height),fill=leaves)
+                draw.line((x-w+3,y-height-4,x+w-3,y-height-4),fill=top_leaves)
+                for vx in (x-w+1,x+w-1):
+                    draw.line((vx,y-height+1,vx,y-height+1+r.randint(2,4)),fill=vine)
             elif objects=='trees':
                 height=r.randint(7,12)
                 trunk=light((95,72,51),sky)
@@ -320,6 +419,14 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
                 draw.rectangle((x-w//2,y-lift-h,x+w//2,y-lift),fill=wall)
                 draw.polygon([(x-w//2-2,y-lift-h),(x,y-lift-h-4),(x+w//2+2,y-lift-h)],fill=roof)
                 draw.rectangle((x-1,y-lift-2,x,y-lift-1),fill=(246,196,98) if sky=='night' else (60,44,30))
+            elif ground=='jungle':
+                # Round hut with a tall thatched cone roof.
+                w=r.randint(5,7); h=3
+                wall=light((168,138,84),sky); roof=light((150,118,58),sky); roof_dark=light((112,84,42),sky)
+                draw.rectangle((x-w//2,y-h,x+w//2,y),fill=wall)
+                draw.polygon([(x-w//2-2,y-h),(x,y-h-6),(x+w//2+2,y-h)],fill=roof)
+                draw.line((x,y-h-6,x+w//2+2,y-h),fill=roof_dark)
+                draw.rectangle((x-1,y-2,x,y),fill=(246,196,98) if sky=='night' else (60,44,30))
             else:
                 w,h=r.randint(4,6),r.randint(4,7)
                 wall=light((195,178,139),sky); roof=light((141,77,61),sky)

@@ -118,13 +118,13 @@ export async function fakeApi(method:string, path:string, body?:unknown):Promise
 }
 
 const DEMO_FIELDS = {sky:['dawn','day','night','sunset'], landform:['plains','mountains','volcano'],
-  ground:['grass','sand','rock','marsh'], water:['none','river','lake','ocean'], objects:['none','trees','settlement']};
+  ground:['grass','sand','rock','marsh','autumn','jungle'], water:['none','river','lake','ocean'], objects:['none','trees','settlement']};
 
 function demoScene(scene:Record<string,string>, seed:number):string {
   // A flat placeholder in the scene's colours; the real page shows the model's image.
   const c = document.createElement('canvas'); c.width = 64; c.height = 64; const g = c.getContext('2d')!;
   const sky:Record<string,string> = {dawn:'#b9a3b8', day:'#6fa6d0', night:'#18213f', sunset:'#d98a6a'};
-  const ground:Record<string,string> = {grass:'#5b884c', sand:'#c59e60', rock:'#7a7f7e', marsh:'#606c3e'};
+  const ground:Record<string,string> = {grass:'#5b884c', sand:'#c59e60', rock:'#7a7f7e', marsh:'#606c3e', autumn:'#a66c36', jungle:'#2e6432'};
   g.fillStyle = sky[scene.sky]; g.fillRect(0,0,64,40); g.fillStyle = ground[scene.ground]; g.fillRect(0,36+(seed%4),64,30);
   if(scene.landform!=='plains'){ g.fillStyle = scene.landform==='volcano'?'#4f4d4f':'#6b7a86';
     g.beginPath(); g.moveTo(8,40); g.lineTo(30+(seed%7),14); g.lineTo(56,40); g.fill(); }

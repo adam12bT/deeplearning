@@ -241,8 +241,8 @@ class EpochSampleTests(unittest.TestCase):
                                            checkpoint_sha256=hashlib.sha256(codec.read_bytes()).hexdigest())), checkpoint)
             sheet, epoch = render(checkpoint, per_scene=1, device=torch.device('cpu'))
             self.assertEqual(epoch, 3)
-            # FIELDS includes marsh, so the marsh scene is added as a fourth row.
-            self.assertEqual(sheet.size, (4 + 132, 4 * (128 + 14 + 4) + 4))
+            # FIELDS includes marsh, autumn and jungle, so three extra rows follow the original three.
+            self.assertEqual(sheet.size, (4 + 132, 6 * (128 + 14 + 4) + 4))
             # A checkpoint trained without marsh keeps the three original scenes.
             base = torch.load(checkpoint, weights_only=True)
             base['conditions_metadata']['condition_names']['ground'] = ['grass', 'sand', 'rock']
