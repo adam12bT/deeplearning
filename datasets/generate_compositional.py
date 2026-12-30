@@ -359,6 +359,17 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
             if any(abs(x-px)<7 and abs(y-py)<5 for px,py in placed): continue
             placed.append((x,y))
         if not placed:
+            # Rare: a low horizon plus ocean leaves only a thin dry strip and every random try
+            # landed in water. Scan that strip instead. Scenes that placed props never get here,
+            # so they render exactly as before.
+            low=max(horizon+4,39) if clean_edges else horizon+7
+            spots=[(x,y) for y in range(low,62) for x in range(5,59)
+                   if not any(water_mask.getpixel((xx,yy)) for xx,yy in [(x,y),(x-3,y),(x+3,y),(x,y-2)])]
+            for x,y in r.sample(spots,len(spots)):
+                if len(placed)>=4: break
+                if any(abs(x-px)<7 and abs(y-py)<5 for px,py in placed): continue
+                placed.append((x,y))
+        if not placed:
             raise ValueError(f'No dry ground for requested objects: {labels}, seed={seed}')
         for x,y in sorted(placed,key=lambda p:p[1]):
             if objects=='trees' and ground=='marsh':

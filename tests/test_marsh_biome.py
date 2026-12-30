@@ -69,6 +69,12 @@ class MarshTests(unittest.TestCase):
                     self.assertEqual((image.size, image.mode), ((64, 64), 'RGB'))
                     self.assertGreater(image.info['visible_objects'], 0)
 
+    def test_thin_dry_strip_still_gets_props(self):
+        # This seed has the lowest horizon plus ocean; all 100 random tries landed in water,
+        # which stopped a Kaggle data build at image 37,888.
+        labels = dict(sky='night', landform='volcano', ground='jungle', water='ocean', objects='settlement')
+        self.assertGreater(render_scene(labels, 4178689445098909644).info['visible_objects'], 0)
+
     def test_adding_grounds_never_moves_old_test_images(self):
         old = [c for c in combinations() if c['ground'] not in ADDED]
         full = plan_images(combinations(), 8, 92731, fixed_test=4)
