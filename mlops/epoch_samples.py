@@ -20,7 +20,8 @@ SCENES = [('day', 'mountains', 'grass', 'river', 'trees'),
 # Added to the sheet only when the checkpoint was trained with these values.
 EXTRA_SCENES = [('dawn', 'plains', 'marsh', 'lake', 'trees'),
                 ('day', 'mountains', 'autumn', 'river', 'trees'),
-                ('day', 'plains', 'jungle', 'lake', 'settlement')]
+                ('day', 'plains', 'jungle', 'lake', 'settlement'),
+                ('sunset', 'floating', 'grass', 'river', 'trees')]
 SCALE = 2; PAD = 4; LABEL = 14
 
 

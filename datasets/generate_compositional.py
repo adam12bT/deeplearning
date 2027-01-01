@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw
 
 FIELDS = {
     'sky': ['dawn', 'day', 'night', 'sunset'],
-    'landform': ['plains', 'mountains', 'volcano'],
+    'landform': ['plains', 'mountains', 'volcano', 'floating'],
     'ground': ['grass', 'sand', 'rock', 'marsh', 'autumn', 'jungle'],   # new values go last: old indices never move
     'water': ['none', 'river', 'lake', 'ocean'],
     'objects': ['none', 'trees', 'settlement'],
@@ -29,6 +29,7 @@ EXCLUDED = [dict(ground='marsh',landform='mountains'), dict(ground='marsh',landf
 WORDS = {
     'night': ['moon', 'moonlight', 'stars'], 'sunset': ['dusk', 'evening'], 'dawn': ['sunrise', 'morning'],
     'mountains': ['hills', 'peaks'], 'volcano': ['lava', 'eruption'],
+    'floating': ['sky platform', 'floating island', 'sky island', 'floating islands', 'islands in the sky'],
     'autumn': ['fall', 'autumnal', 'golden leaves', 'orange leaves'],
     'jungle': ['rainforest', 'tropical forest', 'tropics'],
     'sand': ['desert', 'beach', 'dunes'], 'rock': ['stone', 'rocky', 'barren'],
@@ -37,6 +38,8 @@ WORDS = {
     'trees': ['forest', 'woods'], 'settlement': ['village', 'houses', 'town'],
 }
 SIZE = 64
+GROUND_COLORS = {'grass':(91,136,76),'sand':(197,158,96),'rock':(122,127,126),'marsh':(96,108,62),
+                 'autumn':(166,108,54),'jungle':(46,100,50)}
 
 
 def mix(a,b,t):
@@ -188,6 +191,193 @@ def jungle_surface(image,draw,seed,sky,horizon,water_mask):
             draw.line((x,y,x+dx,y+dy),fill=fern)
 
 
+def draw_prop(draw,r,x,y,ground,objects,sky):
+    """One tree or house standing at (x, y). Uses r in the same order as before the move."""
+    if objects=='trees' and ground=='marsh':
+        # Mangrove: a round canopy held up on three arching roots.
+        root=light((96,70,46),sky); leaves=light((52,104,58),sky); top_leaves=light((88,140,72),sky)
+        lift=r.randint(4,5); top=y-lift
+        for dx in (-3,0,3):
+            draw.line([(x,top),(x+dx,y)],fill=root)
+        rad=r.randint(4,5)
+        dark=light((34,72,46),sky); moss=light((140,156,112),sky)
+        draw.line((x,top,x,top-2),fill=root,width=2)
+        for ox,oy,s_ in ((-3,-2,rad-1),(3,-3,rad-1),(0,-5,rad)):
+            draw.ellipse((x+ox-s_,top+oy-s_+1,x+ox+s_,top+oy+s_-2),fill=dark)
+            draw.ellipse((x+ox-s_+1,top+oy-s_+1,x+ox+s_-1,top+oy),fill=leaves)
+            draw.line((x+ox-1,top+oy-s_+2,x+ox+1,top+oy-s_+2),fill=top_leaves)
+        for mx,ml in ((-4,2),(4,2)):
+            draw.line((x+mx,top-1,x+mx,top-1+ml),fill=moss)
+    elif objects=='trees' and ground=='autumn':
+        # Round broadleaf tree in red, orange or yellow.
+        height=r.randint(6,9); trunk=light((96,66,44),sky)
+        tone=r.choice([(204,70,42),(230,150,48),(214,104,40),(236,190,66)])
+        leaves=light(tone,sky); dark=light(tuple(round(c*.72) for c in tone),sky)
+        top_leaves=mix(leaves,light((250,224,140),sky),.35)
+        draw.line((x,y,x,y-height),fill=trunk)
+        draw.ellipse((x-4,y-height-5,x+4,y-height+2),fill=dark)
+        draw.ellipse((x-4,y-height-5,x+3,y-height+1),fill=leaves)
+        draw.line((x-2,y-height-4,x+1,y-height-4),fill=top_leaves)
+        for _ in range(2):
+            draw.point((x+r.randint(-6,6),y-r.randint(0,height)),fill=leaves)
+    elif objects=='trees' and ground=='jungle':
+        # Tall rainforest tree: wide two-tone canopy with hanging vines.
+        height=r.randint(9,13); trunk=light((84,64,44),sky)
+        dark=light((26,70,40),sky); leaves=light((50,118,56),sky); top_leaves=light((96,160,72),sky)
+        vine=light((60,110,48),sky); w=r.randint(5,7)
+        draw.line((x,y,x,y-height),fill=trunk)
+        draw.line((x-1,y,x-2,y+1),fill=trunk); draw.line((x+1,y,x+2,y+1),fill=trunk)
+        draw.ellipse((x-w,y-height-4,x+w,y-height+2),fill=dark)
+        draw.ellipse((x-w+1,y-height-4,x+w-1,y-height),fill=leaves)
+        draw.line((x-w+3,y-height-4,x+w-3,y-height-4),fill=top_leaves)
+        for vx in (x-w+1,x+w-1):
+            draw.line((vx,y-height+1,vx,y-height+1+r.randint(2,4)),fill=vine)
+    elif objects=='trees':
+        height=r.randint(7,12)
+        trunk=light((95,72,51),sky)
+        draw.line((x,y,x,y-height),fill=trunk,width=1)
+        leaves=light((45,103,64),sky)
+        if ground=='sand':
+            for dx,dy in [(-6,-1),(-4,-3),(5,-2),(6,1)]:
+                draw.line((x,y-height,x+dx,y-height+dy),fill=leaves,width=1)
+        else:
+            draw.polygon([(x,y-height-2),(x-4,y-4),(x+4,y-4)],fill=leaves)
+            draw.polygon([(x,y-height+1),(x-5,y-2),(x+4,y-2)],fill=mix(leaves,light((103,153,81),sky),.3))
+    elif ground=='marsh':
+        # Stilt hut: a plain wooden box on three legs, straw roof.
+        w,h=r.randint(6,8),4; lift=3
+        wall=light((128,94,60),sky); roof=light((176,150,86),sky); leg=light((70,52,34),sky)
+        for lx in (x-w//2,x,x+w//2): draw.line((lx,y,lx,y-lift),fill=leg)
+        draw.rectangle((x-w//2,y-lift-h,x+w//2,y-lift),fill=wall)
+        draw.polygon([(x-w//2-2,y-lift-h),(x,y-lift-h-4),(x+w//2+2,y-lift-h)],fill=roof)
+        draw.rectangle((x-1,y-lift-2,x,y-lift-1),fill=(246,196,98) if sky=='night' else (60,44,30))
+    elif ground=='jungle':
+        # Round hut with a tall thatched cone roof.
+        w=r.randint(5,7); h=3
+        wall=light((168,138,84),sky); roof=light((150,118,58),sky); roof_dark=light((112,84,42),sky)
+        draw.rectangle((x-w//2,y-h,x+w//2,y),fill=wall)
+        draw.polygon([(x-w//2-2,y-h),(x,y-h-6),(x+w//2+2,y-h)],fill=roof)
+        draw.line((x,y-h-6,x+w//2+2,y-h),fill=roof_dark)
+        draw.rectangle((x-1,y-2,x,y),fill=(246,196,98) if sky=='night' else (60,44,30))
+    else:
+        w,h=r.randint(4,6),r.randint(4,7)
+        wall=light((195,178,139),sky); roof=light((141,77,61),sky)
+        draw.rectangle((x-w//2,y-h,x+w//2,y),fill=wall)
+        draw.polygon([(x-w//2-1,y-h),(x,y-h-4),(x+w//2+1,y-h)],fill=roof)
+        draw.rectangle((x,y-2,x+1,y),fill=light((79,69,57),sky))
+        draw.point((x-1,y-h+2),fill=(246,196,98) if sky=='night' else (77,122,139))
+
+
+def render_floating(image,draw,r,seed,labels,bottom):
+    """Sky platforms: a big floating island carrying the ground, water and props, with small
+    islands around it. A river pours off the edge as a waterfall, a lake is a pond on top, and
+    the ocean lies far below; without water a sea of clouds fills the bottom."""
+    sky,land,ground,water,objects=(labels[k] for k in FIELDS)
+    base=light(GROUND_COLORS[ground],sky); lip_color=mix(base,(40,55,48),.25)
+    earth=light((128,96,66),sky); earth_dark=light((84,62,48),sky); stone=light((120,116,110),sky)
+    root=light((96,70,46),sky); vine=light((60,110,48),sky)
+    cloud=mix(bottom,(237,224,208),.50) if sky!='night' else (58,66,94)
+    cloud_dark=mix(cloud,(120,130,150),.25) if sky!='night' else (44,52,80)
+    ground_mask=Image.new('L',(64,64)); gd=ImageDraw.Draw(ground_mask)
+    water_mask=Image.new('L',(64,64)); wd=ImageDraw.Draw(water_mask)
+    wc=light({'marsh':(56,98,90),'jungle':(40,128,132)}.get(ground,(51,126,159)),sky)
+    foam=mix(wc,light((222,236,236),sky),.55)
+    # distant islets in the haze
+    for _ in range(r.randint(2,4)):
+        x,y,w=r.randint(0,63),r.randint(18,32),r.randint(2,5)
+        c=mix(earth_dark,bottom,.60)
+        draw.polygon([(x-w,y),(x+w,y),(x+1,y+w+2)],fill=c); draw.line((x-w,y,x+w,y),fill=mix(base,bottom,.55))
+    # far below: ocean or a sea of clouds
+    if water=='ocean':
+        sea=r.randint(54,57); deep=mix(wc,bottom,.30)
+        draw.rectangle((0,sea,63,63),fill=deep); wd.rectangle((0,sea,63,63),fill=255)
+        draw.line((0,sea,63,sea),fill=mix(deep,bottom,.45))
+        for _ in range(18):
+            x,y=r.randrange(64),r.randint(sea+1,63)
+            draw.line((x,y,min(63,x+r.randint(1,3)),y),fill=mix(deep,foam,.35))
+    else:
+        for _ in range(14):
+            x,y,w=r.randint(-4,66),r.randint(55,62),r.randint(5,10)
+            draw.ellipse((x-w,y-3,x+w,y+6),fill=cloud_dark); draw.ellipse((x-w+1,y-3,x+w-1,y+3),fill=cloud)
+    def island(cx,half,top,depth,drop):
+        """Surface rows top..top+depth, underside hanging down to top+depth+drop. Returns the surface polygon."""
+        lip=top+depth
+        up=[(x,top+r.randint(-1,0)) for x in range(cx-half+2,cx+half-1,4)]
+        surface=[(cx-half,top+2)]+up+[(cx+half,top+2),(cx+half,lip),(cx-half,lip)]
+        tip=(cx+r.randint(-half//4,half//4),lip+drop)
+        under=[(cx-half,lip),(cx-half*3//4,lip+drop//3+r.randint(0,2)),(cx-half*2//5,lip+drop*2//3+r.randint(-1,1)),tip,
+               (cx+half*2//5,lip+drop*2//3+r.randint(-1,1)),(cx+half*3//4,lip+drop//3+r.randint(0,2)),(cx+half,lip)]
+        draw.polygon(under,fill=earth)
+        draw.polygon([(cx+half//5,lip),(cx+half,lip),under[-2],under[-3],tip],fill=earth_dark)
+        for y in range(lip+2,lip+drop,3):   # rock strata
+            xs=[x for x in range(cx-half,cx+half+1) if image.getpixel((x%64,y))==earth] if 0<=y<64 else []
+            for x in xs[::2]:
+                if 0<=x<64 and r.random()<.35: draw.point((x,y),fill=stone)
+        draw.polygon(surface,fill=base); gd.polygon(surface,fill=255)
+        draw.line((cx-half,lip,cx+half,lip),fill=lip_color)
+        draw.line((cx-half+1,lip+1,cx+half-1,lip+1),fill=earth_dark)
+        for _ in range(max(2,half//4)):   # dangling roots or vines
+            x=r.randint(cx-half*2//3,cx+half*2//3); y=lip+r.randint(2,drop//2)
+            draw.line((x,y,x,y+r.randint(2,5)),fill=vine if ground in ('jungle','marsh') else root)
+        return surface,lip
+    # small side islands, behind the main one
+    side=[]
+    for _ in range(r.randint(1,2)):
+        half=r.randint(4,7); cx=r.choice([r.randint(half,14),r.randint(50,63-half)]); top=r.randint(18,30)
+        if any(abs(cx-a)<half+b+2 for a,b,_ in side): continue
+        _,lip=island(cx,half,top,2,r.randint(6,10)); side.append((cx,half,top))
+    # the main island
+    cx=r.randint(26,38); half=r.randint(19,25); top=r.randint(38,43); depth=r.randint(6,8)
+    surface,lip=island(cx,half,top,depth,r.randint(10,15))
+    left,right=cx-half,cx+half
+    for _ in range(40):   # ground marks
+        x,y=r.randint(left+1,right-1),r.randint(top+2,lip-1)
+        shade=mix(base,r.choice([(205,196,158),(48,73,59),(151,139,108)]),.23)
+        draw.line((x,y,min(right-1,x+r.randint(0,2)),y),fill=shade)
+    if water=='river':
+        x0=r.randint(left+8,right-8); x1=max(left+3,min(right-4,x0+r.randint(-6,6)))
+        for y in range(top+1,lip+1):
+            t=(y-top)/max(1,lip-top); x=round(x0+(x1-x0)*t); w=1+round(t*2)
+            draw.line((x-w,y,x+w,y),fill=wc); wd.line((x-w,y,x+w,y),fill=255)
+        for y in range(lip+1,64):   # the waterfall
+            draw.line((x1-3,y,x1+3,y),fill=wc); wd.line((x1-3,y,x1+3,y),fill=255)
+            if r.random()<.6: draw.point((x1+r.randint(-3,3),y),fill=foam)
+        for _ in range(8):
+            mx=x1+r.randint(-7,7); my=r.randint(58,63); draw.ellipse((mx-2,my-1,mx+2,my+1),fill=cloud)
+    elif water=='lake':
+        w=r.randint(6,10); x=r.randint(left+w+3,right-w-3); y=r.randint(top+3,lip-2)
+        draw.ellipse((x-w,y-2,x+w,y+2),fill=lip_color); draw.ellipse((x-w+1,y-1,x+w-1,y+1),fill=wc)
+        wd.ellipse((x-w+1,y-1,x+w-1,y+1),fill=255)
+        draw.line((x-w//2,y,x-w//2+2,y),fill=foam)
+    s=random.Random(seed^0xF10A7)   # ground details, own RNG
+    wet=lambda x,y: water_mask.getpixel((x,y))>0
+    detail={'autumn':[(206,70,42),(232,178,64),(222,124,46)],'jungle':[(86,160,70),(232,64,84)],
+            'marsh':[(70,66,42),(118,132,58)],'grass':[(120,166,90),(236,222,120)],
+            'sand':[(218,186,124),(170,134,80)],'rock':[(150,152,148),(96,100,100)]}[ground]
+    for _ in range(s.randint(14,22)):
+        x,y=s.randint(left+1,right-1),s.randint(top+2,lip-1)
+        if 0<=x<64 and not wet(x,y) and ground_mask.getpixel((x,y)): draw.point((x,y),fill=light(s.choice(detail),sky))
+    placed=[]
+    if objects!='none':
+        want=r.randint(2,4)
+        for _ in range(200):
+            if len(placed)>=want: break
+            x,y=r.randint(left+5,right-5),r.randint(top+3,lip-1)
+            if any(water_mask.getpixel((xx,yy)) for xx,yy in [(x,y),(x-3,y),(x+3,y),(x,y-2)]): continue
+            if any(abs(x-px)<8 and abs(y-py)<4 for px,py in placed): continue
+            placed.append((x,y))
+        for cxs,hs,ts in side:   # a small prop on a side island now and then
+            if objects=='trees' and r.random()<.6: placed.append((cxs,ts+1))
+        if not placed: raise ValueError(f'No dry ground for requested objects: {labels}, seed={seed}')
+        for x,y in sorted(placed,key=lambda p:p[1]):
+            draw_prop(draw,r,x,y,ground,objects,sky)
+    image.info['visible_objects']=len(placed)
+    image.info['water_pixels']=sum(bool(p) for p in water_mask.tobytes())
+    image.info['ground_mask']=ground_mask
+    image.info['water_mask']=water_mask
+    return image
+
+
 def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_style=None,geometry_ground=None):
     r=random.Random(seed)
     sky,land,ground,water,objects=(labels[k] for k in FIELDS)
@@ -236,10 +426,10 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
             continue
         draw.rectangle((x,y,min(63,x+width),y+1),fill=cloud)
         draw.rectangle((x+2,y-1,min(63,x+width-2),y+1),fill=cloud)
+    if land=='floating':
+        return render_floating(image,draw,r,seed,labels,bottom)
     # Every layer draws over a complete backdrop; no untouched black canvas.
-    ground_colors={'grass':(91,136,76),'sand':(197,158,96),'rock':(122,127,126),'marsh':(96,108,62),
-                   'autumn':(166,108,54),'jungle':(46,100,50)}
-    base=light(ground_colors[ground],sky)
+    base=light(GROUND_COLORS[ground],sky)
     far=mix(light((110,128,129),sky),bottom,.30)
     draw.polygon(ridge(r,horizon,3)+[(68,64),(-4,64)],fill=far)
     ground_mask=Image.new('L',(64,64)); gd=ImageDraw.Draw(ground_mask)
@@ -372,79 +562,7 @@ def render_scene(labels,seed,*,clean_edges=False,foreground_space=False,river_st
         if not placed:
             raise ValueError(f'No dry ground for requested objects: {labels}, seed={seed}')
         for x,y in sorted(placed,key=lambda p:p[1]):
-            if objects=='trees' and ground=='marsh':
-                # Mangrove: a round canopy held up on three arching roots.
-                root=light((96,70,46),sky); leaves=light((52,104,58),sky); top_leaves=light((88,140,72),sky)
-                lift=r.randint(4,5); top=y-lift
-                for dx in (-3,0,3):
-                    draw.line([(x,top),(x+dx,y)],fill=root)
-                rad=r.randint(4,5)
-                dark=light((34,72,46),sky); moss=light((140,156,112),sky)
-                draw.line((x,top,x,top-2),fill=root,width=2)
-                for ox,oy,s_ in ((-3,-2,rad-1),(3,-3,rad-1),(0,-5,rad)):
-                    draw.ellipse((x+ox-s_,top+oy-s_+1,x+ox+s_,top+oy+s_-2),fill=dark)
-                    draw.ellipse((x+ox-s_+1,top+oy-s_+1,x+ox+s_-1,top+oy),fill=leaves)
-                    draw.line((x+ox-1,top+oy-s_+2,x+ox+1,top+oy-s_+2),fill=top_leaves)
-                for mx,ml in ((-4,2),(4,2)):
-                    draw.line((x+mx,top-1,x+mx,top-1+ml),fill=moss)
-            elif objects=='trees' and ground=='autumn':
-                # Round broadleaf tree in red, orange or yellow.
-                height=r.randint(6,9); trunk=light((96,66,44),sky)
-                tone=r.choice([(204,70,42),(230,150,48),(214,104,40),(236,190,66)])
-                leaves=light(tone,sky); dark=light(tuple(round(c*.72) for c in tone),sky)
-                top_leaves=mix(leaves,light((250,224,140),sky),.35)
-                draw.line((x,y,x,y-height),fill=trunk)
-                draw.ellipse((x-4,y-height-5,x+4,y-height+2),fill=dark)
-                draw.ellipse((x-4,y-height-5,x+3,y-height+1),fill=leaves)
-                draw.line((x-2,y-height-4,x+1,y-height-4),fill=top_leaves)
-                for _ in range(2):
-                    draw.point((x+r.randint(-6,6),y-r.randint(0,height)),fill=leaves)
-            elif objects=='trees' and ground=='jungle':
-                # Tall rainforest tree: wide two-tone canopy with hanging vines.
-                height=r.randint(9,13); trunk=light((84,64,44),sky)
-                dark=light((26,70,40),sky); leaves=light((50,118,56),sky); top_leaves=light((96,160,72),sky)
-                vine=light((60,110,48),sky); w=r.randint(5,7)
-                draw.line((x,y,x,y-height),fill=trunk)
-                draw.line((x-1,y,x-2,y+1),fill=trunk); draw.line((x+1,y,x+2,y+1),fill=trunk)
-                draw.ellipse((x-w,y-height-4,x+w,y-height+2),fill=dark)
-                draw.ellipse((x-w+1,y-height-4,x+w-1,y-height),fill=leaves)
-                draw.line((x-w+3,y-height-4,x+w-3,y-height-4),fill=top_leaves)
-                for vx in (x-w+1,x+w-1):
-                    draw.line((vx,y-height+1,vx,y-height+1+r.randint(2,4)),fill=vine)
-            elif objects=='trees':
-                height=r.randint(7,12)
-                trunk=light((95,72,51),sky)
-                draw.line((x,y,x,y-height),fill=trunk,width=1)
-                leaves=light((45,103,64),sky)
-                if ground=='sand':
-                    for dx,dy in [(-6,-1),(-4,-3),(5,-2),(6,1)]:
-                        draw.line((x,y-height,x+dx,y-height+dy),fill=leaves,width=1)
-                else:
-                    draw.polygon([(x,y-height-2),(x-4,y-4),(x+4,y-4)],fill=leaves)
-                    draw.polygon([(x,y-height+1),(x-5,y-2),(x+4,y-2)],fill=mix(leaves,light((103,153,81),sky),.3))
-            elif ground=='marsh':
-                # Stilt hut: a plain wooden box on three legs, straw roof.
-                w,h=r.randint(6,8),4; lift=3
-                wall=light((128,94,60),sky); roof=light((176,150,86),sky); leg=light((70,52,34),sky)
-                for lx in (x-w//2,x,x+w//2): draw.line((lx,y,lx,y-lift),fill=leg)
-                draw.rectangle((x-w//2,y-lift-h,x+w//2,y-lift),fill=wall)
-                draw.polygon([(x-w//2-2,y-lift-h),(x,y-lift-h-4),(x+w//2+2,y-lift-h)],fill=roof)
-                draw.rectangle((x-1,y-lift-2,x,y-lift-1),fill=(246,196,98) if sky=='night' else (60,44,30))
-            elif ground=='jungle':
-                # Round hut with a tall thatched cone roof.
-                w=r.randint(5,7); h=3
-                wall=light((168,138,84),sky); roof=light((150,118,58),sky); roof_dark=light((112,84,42),sky)
-                draw.rectangle((x-w//2,y-h,x+w//2,y),fill=wall)
-                draw.polygon([(x-w//2-2,y-h),(x,y-h-6),(x+w//2+2,y-h)],fill=roof)
-                draw.line((x,y-h-6,x+w//2+2,y-h),fill=roof_dark)
-                draw.rectangle((x-1,y-2,x,y),fill=(246,196,98) if sky=='night' else (60,44,30))
-            else:
-                w,h=r.randint(4,6),r.randint(4,7)
-                wall=light((195,178,139),sky); roof=light((141,77,61),sky)
-                draw.rectangle((x-w//2,y-h,x+w//2,y),fill=wall)
-                draw.polygon([(x-w//2-1,y-h),(x,y-h-4),(x+w//2+1,y-h)],fill=roof)
-                draw.rectangle((x,y-2,x+1,y),fill=light((79,69,57),sky))
-                draw.point((x-1,y-h+2),fill=(246,196,98) if sky=='night' else (77,122,139))
+            draw_prop(draw,r,x,y,ground,objects,sky)
     image.info['visible_objects']=len(placed)
     image.info['water_pixels']=sum(bool(p) for p in water_mask.tobytes())
     image.info['ground_mask']=ground_mask

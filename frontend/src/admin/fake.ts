@@ -117,7 +117,7 @@ export async function fakeApi(method:string, path:string, body?:unknown):Promise
   throw fail(404,'Unknown demo route '+path);
 }
 
-const DEMO_FIELDS = {sky:['dawn','day','night','sunset'], landform:['plains','mountains','volcano'],
+const DEMO_FIELDS = {sky:['dawn','day','night','sunset'], landform:['plains','mountains','volcano','floating'],
   ground:['grass','sand','rock','marsh','autumn','jungle'], water:['none','river','lake','ocean'], objects:['none','trees','settlement']};
 
 function demoScene(scene:Record<string,string>, seed:number):string {
